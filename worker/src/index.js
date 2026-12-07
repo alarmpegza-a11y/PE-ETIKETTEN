@@ -3,7 +3,9 @@
  * Sichere Brücke zwischen index.html, Firebase (Firestore/Auth) und Dropbox.
  *
  * - Der Dropbox-Schlüssel (Refresh-Token) liegt nur hier als Secret, nie im Browser.
- * - Büro: Firebase-ID-Token (E-Mail-Anmeldung) + Rolle `buero` in `rollen/{uid}` (gelesen mit dem Service-Konto).
+ * - Büro: Firebase-ID-Token (E-Mail-Anmeldung, bestätigte @pe-fabrikation.ch-Adresse) + freigegebenes Konto in
+ *   `benutzer/{uid}` (status 'aktiv', rolle 'zeichner' | 'produktion' | 'admin'). Der Haupt-Admin (SUPER_ADMIN) gilt immer.
+ *   Zeichner dürfen nur Dateien ihrer eigenen Objekte/Elemente (Feld `besitzer`), Produktion nur lesen.
  * - Baustelle (QR-Code): KEINE Firebase-Anmeldung. Die Etikette trägt einen zufälligen Zugangsschlüssel
  *   (#k=…, `zugaenge/{schluessel}` = {elementId}). Damit liefert der Worker genau dieses eine Element, seine
  *   Pläne und Fotos. Schreiben (montiert, Fotos) nur mit Monteur-Sitzung (nach PIN, HMAC-signiert).
@@ -102,14 +104,17 @@ async function route(request, envRoh, ctx) {
     throw new HttpError(404, 'nicht-gefunden');
   }
 
-  // Büro: Firebase-Anmeldung mit Rolle «buero»
+  // Büro: Firebase-Anmeldung mit freigegebenem Konto
   const user = await authUser(request, env);
   rateLimit(user.uid, 1200);
 
-  if (was === 'me' && m === 'GET') return json({ uid: user.uid, anonym: user.anonym, rolle: await rolleVon(env, user.uid) });
+  if (was === 'me' && m === 'GET') { const k = await konto(env, user); return json({ uid: user.uid, anonym: user.anonym, rolle: k.rolle }); }
   if (was === 'datei') {
     const d = dateiPfad(url.searchParams.get('pfad'));
-    await mussRolle(env, user, ['buero']);
+    const k = await konto(env, user);
+    if (k.rolle === 'extern') throw new HttpError(403, 'keine-berechtigung', 'Keine Berechtigung');
+    if (m !== 'GET' && k.rolle === 'produktion') throw new HttpError(403, 'keine-berechtigung', 'Produktion darf nur lesen');
+    if (k.rolle === 'zeichner') await mussBesitzer(env, user.uid, d);
     if (m === 'POST') return dateiUpload(request, env, user, d);
     if (m === 'GET') return dateiDownload(env, ctx, d);
     if (m === 'DELETE') return dateiLoeschen(env, user, d);
@@ -147,7 +152,7 @@ function dateiPfad(roh) {
   const art = m[1], ext = m[4].toLowerCase();
   if (art === 'plaene' && ext !== 'pdf') throw new HttpError(400, 'pfad-ungueltig', 'Pläne müssen PDF sein');
   if (art === 'fotos' && ext === 'pdf') throw new HttpError(400, 'pfad-ungueltig', 'Fotos dürfen kein PDF sein');
-  return { pfad: p, dbx: '/' + p, art, ext, typ: TYP_VON_EXT[ext], name: p.split('/').pop() };
+  return { pfad: p, dbx: '/' + p, art, ext, typ: TYP_VON_EXT[ext], name: p.split('/').pop(), ordner: m[2] };
 }
 
 async function dateiUpload(request, env, user, d) {
@@ -186,19 +191,17 @@ async function dateiLoeschen(env, user, d) {
 }
 
 const PIN_MAX = 5, PIN_FENSTER = 15 * 60;
-async function pinZaehler(env, k) {
-  if (env.KV) return Number(await env.KV.get('pin:' + k)) || 0;
-  const e = MEM.pin.get(k); return e && e.bis > Date.now() ? e.n : 0;
-}
-async function pinSperre(env, keys) {
-  for (const k of keys) if (await pinZaehler(env, k) >= PIN_MAX) throw new HttpError(429, 'zu-viele-versuche', 'Zu viele Versuche, bitte 15 Minuten warten');
-}
-async function pinFehlversuch(env, keys) {
-  for (const k of keys) {
-    const n = (await pinZaehler(env, k)) + 1;
-    if (env.KV) await env.KV.put('pin:' + k, String(n), { expirationTtl: PIN_FENSTER });
-    else MEM.pin.set(k, { n, bis: Date.now() + PIN_FENSTER * 1000 });
+// Zählt den Versuch, BEVOR der PIN verglichen wird. Ohne KV ohne await dazwischen, damit parallele Anfragen
+// die Sperre nicht umgehen können.
+async function pinVersuch(env, k) {
+  if (!env.KV) {
+    const e = MEM.pin.get(k); const n = e && e.bis > Date.now() ? e.n : 0;
+    if (n >= PIN_MAX) throw new HttpError(429, 'zu-viele-versuche', 'Zu viele Versuche, bitte 15 Minuten warten');
+    MEM.pin.set(k, { n: n + 1, bis: e && e.bis > Date.now() ? e.bis : Date.now() + PIN_FENSTER * 1000 }); return;
   }
+  const n = Number(await env.KV.get('pin:' + k)) || 0;
+  if (n >= PIN_MAX) throw new HttpError(429, 'zu-viele-versuche', 'Zu viele Versuche, bitte 15 Minuten warten');
+  await env.KV.put('pin:' + k, String(n + 1), { expirationTtl: PIN_FENSTER });
 }
 
 /* ---------------------------------------------------------------- Baustelle (QR-Code mit Schlüssel) */
@@ -312,11 +315,11 @@ async function mussMonteur(request, env) {
 
 async function scanPin(request, env, ip) {
   if (!env.MONTEUR_PIN) throw new HttpError(503, 'pin-nicht-eingerichtet');
-  await pinSperre(env, ['ip:' + ip]);
   let body = {};
   try { body = await request.json(); } catch (e) {}
+  await pinVersuch(env, 'ip:' + ip);
   const ok = await gleich(String(body.pin || ''), String(env.MONTEUR_PIN));
-  if (!ok) { await pinFehlversuch(env, ['ip:' + ip]); throw new HttpError(403, 'pin-falsch', 'PIN falsch'); }
+  if (!ok) throw new HttpError(403, 'pin-falsch', 'PIN falsch');
   return json({ sitzung: await sitzungErstellen(env) });
 }
 
@@ -347,20 +350,31 @@ async function scanFotoHoch(request, env, z) {
 async function scanFotoWeg(env, z, id) {
   const f = (z.el.fotos || []).find(x => x && x.id === id);
   if (!f) return json({ ok: true });
-  await fsUpdate(env, 'elemente', z.id, { fotos: (z.el.fotos || []).filter(x => x && x.id !== id) });
+  // Nur diesen Eintrag entfernen (atomar), damit ein gleichzeitig hinzugefügtes Foto nicht verloren geht
+  await fsArrayAendern(env, 'elemente', z.id, 'fotos', 'removeAllFromArray', f);
   if (String(id).startsWith('dbx:')) await dbxDelete(env, dateiPfad(id.slice(4)).dbx);
   return json({ ok: true });
 }
 
-/* ---------------------------------------------------------------- Rollen */
-async function rolleVon(env, uid) {
-  const r = await fsGet(env, 'rollen', uid);
-  return r && r.rolle === 'buero' ? 'buero' : 'extern';
+/* ---------------------------------------------------------------- Konten und Rollen
+   Nur bestätigte @pe-fabrikation.ch-Adressen. Der Haupt-Admin gilt immer, alle anderen brauchen ein vom Admin
+   freigegebenes Konto in benutzer/{uid}. Rollen: zeichner (eigene Objekte), produktion (alles lesen), admin (alles). */
+const PE_MAIL = /^[^@\s]+@pe-fabrikation\.ch$/i;
+const SUPER_ADMIN = 'a.slijepcevic@pe-fabrikation.ch';
+export async function konto(env, user) {
+  const c = user.claims || {};
+  const mail = String(c.email || '').toLowerCase();
+  if (user.anonym || !PE_MAIL.test(mail) || c.email_verified !== true) return { rolle: 'extern', mail };
+  if (mail === String(env.SUPER_ADMIN || SUPER_ADMIN).toLowerCase()) return { rolle: 'admin', mail };
+  const b = await fsGet(env, 'benutzer', user.uid);
+  if (!b || b.status !== 'aktiv') return { rolle: 'extern', mail };
+  return { rolle: ['admin', 'zeichner', 'produktion'].includes(b.rolle) ? b.rolle : 'zeichner', mail };
 }
-async function mussRolle(env, user, erlaubt) {
-  const r = await rolleVon(env, user.uid);
-  if (!erlaubt.includes(r)) throw new HttpError(403, 'keine-berechtigung', 'Keine Berechtigung');
-  return r;
+// Zeichner: nur Dateien von Objekten (Pläne) bzw. Elementen (Fotos), die ihnen gehören.
+// Ist das Dokument (noch) nicht da, z. B. beim Anlegen oder beim Löschen, ist es niemandem sonst zugeordnet.
+async function mussBesitzer(env, uid, d) {
+  const doc = await fsGet(env, d.art === 'plaene' ? 'objekte' : 'elemente', d.ordner);
+  if (doc && doc.besitzer && doc.besitzer !== uid) throw new HttpError(403, 'keine-berechtigung', 'Gehört einem anderen Mitarbeiter');
 }
 
 function rateLimit(key, proMinute) {
@@ -461,10 +475,11 @@ async function fsUpdate(env, coll, id, felder) {
   if (!r.ok) { console.error('Firestore update', coll, id, r.status, await r.text()); throw new HttpError(502, 'firestore-fehler'); }
 }
 // Wert an eine Liste anhängen (wie arrayUnion), ohne die übrige Liste zu lesen
-async function fsArrayAnhaengen(env, coll, id, feld, wert) {
+async function fsArrayAnhaengen(env, coll, id, feld, wert) { return fsArrayAendern(env, coll, id, feld, 'appendMissingElements', wert); }
+async function fsArrayAendern(env, coll, id, feld, art, wert) {
   const basis = `${env.__FIRESTORE_URL || 'https://firestore.googleapis.com'}/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents:commit`;
   const r = await fetch(basis, { method: 'POST', headers: { Authorization: 'Bearer ' + await saToken(env), 'Content-Type': 'application/json' },
-    body: JSON.stringify({ writes: [{ transform: { document: fsName(env, coll, id), fieldTransforms: [{ fieldPath: feld, appendMissingElements: { values: [zuFs(wert)] } }] }, currentDocument: { exists: true } }] }) });
+    body: JSON.stringify({ writes: [{ transform: { document: fsName(env, coll, id), fieldTransforms: [{ fieldPath: feld, [art]: { values: [zuFs(wert)] } }] }, currentDocument: { exists: true } }] }) });
   if (!r.ok) { console.error('Firestore commit', coll, id, r.status, await r.text()); throw new HttpError(502, 'firestore-fehler'); }
 }
 

@@ -1,26 +1,55 @@
 rules_version = '2';
 // PE Element-Etiketten – Firestore-Regeln
-// Zugriff NUR für angemeldete Büro-Konten (E-Mail/Passwort) mit Eintrag rollen/{uid} = {rolle:'buero'}.
-// Die Rolle wird nur von Hand in der Firebase-Konsole gesetzt, nie vom Browser.
+// Zugriff NUR für angemeldete Konten (E-Mail/Passwort) mit BESTÄTIGTER @pe-fabrikation.ch-Adresse.
+// Jede Person beantragt ihr Konto selbst (benutzer/{uid}, Status «wartend»), ein Admin gibt es frei.
+// Rollen: zeichner = nur eigene Objekte (Feld «besitzer»), produktion = alles lesen, admin = alles.
+// Der Haupt-Admin (a.slijepcevic@pe-fabrikation.ch) gilt immer, auch ohne Eintrag.
 // Baustelle (QR-Code) und Monteure greifen NICHT auf die Datenbank zu, sondern über den Cloudflare Worker
 // (Service-Konto, nur das eine Element zum Etiketten-Schlüssel). Anonyme Anmeldung ist abgeschaltet.
 service cloud.firestore {
   match /databases/{database}/documents {
-    function buero() {
-      return request.auth != null
-        && request.auth.token.firebase.sign_in_provider != 'anonymous'
-        && get(/databases/$(database)/documents/rollen/$(request.auth.uid)).data.rolle == 'buero';
+    function angemeldet() { return request.auth != null && request.auth.token.firebase.sign_in_provider == 'password'; }
+    function mail() { return request.auth.token.email.lower(); }
+    function peMail() { return angemeldet() && mail().matches('[^@\\s]+@pe-fabrikation[.]ch'); }
+    function bestaetigt() { return peMail() && request.auth.token.email_verified == true; }
+    function hauptAdmin() { return bestaetigt() && mail() == 'a.slijepcevic@pe-fabrikation.ch'; }
+    function hatKonto() { return exists(/databases/$(database)/documents/benutzer/$(request.auth.uid)); }
+    function konto() { return get(/databases/$(database)/documents/benutzer/$(request.auth.uid)).data; }
+    function aktiv() { return bestaetigt() && hatKonto() && konto().status == 'aktiv'; }
+    function admin() { return hauptAdmin() || (aktiv() && konto().rolle == 'admin'); }
+    function produktion() { return aktiv() && konto().rolle == 'produktion'; }
+    function zeichner() { return aktiv() && konto().rolle == 'zeichner'; }
+    function allesLesen() { return admin() || produktion(); }
+    function eigen() { return zeichner() && resource.data.besitzer == request.auth.uid; }
+    function neuEigen() { return zeichner() && request.resource.data.besitzer == request.auth.uid; }
+
+    match /benutzer/{uid} {
+      allow get: if (angemeldet() && request.auth.uid == uid) || admin();
+      allow list: if admin();
+      // Antrag: nur für sich selbst, nur mit der eigenen PE-Adresse, immer «wartend» als Zeichner
+      allow create: if admin() || peMail() && request.auth.uid == uid
+        && request.resource.data.status == 'wartend' && request.resource.data.rolle == 'zeichner'
+        && request.resource.data.email == mail()
+        && request.resource.data.keys().hasOnly(['email', 'name', 'status', 'rolle', 'created']);
+      allow update, delete: if admin();
+    }
+    match /{coll}/{id} {
+      allow read: if coll in ['objekte', 'plaene', 'elemente', 'zugaenge'] && (allesLesen() || eigen());
+      allow create: if coll in ['objekte', 'plaene', 'elemente', 'zugaenge'] && (admin() || neuEigen());
+      allow update: if coll in ['objekte', 'plaene', 'elemente', 'zugaenge'] && (admin() || (eigen() && neuEigen()));
+      allow delete: if coll in ['objekte', 'plaene', 'elemente', 'zugaenge'] && (admin() || eigen());
+    }
+    match /settings/{id} {
+      allow read: if aktiv() || hauptAdmin();
+      allow write: if admin();
     }
     match /rollen/{uid} {
       allow get: if request.auth != null && request.auth.uid == uid;
       allow list, write: if false;
     }
-    match /{coll}/{id} {
-      allow read, write: if coll in ['objekte', 'plaene', 'elemente', 'settings', 'zugaenge'] && buero();
-    }
     // Alte Dateien aus der Demo-Zeit (werden automatisch nach Dropbox übertragen und dann gelöscht)
     match /dateien/{d=**} {
-      allow read, write: if buero();
+      allow read, write: if admin();
     }
   }
 }

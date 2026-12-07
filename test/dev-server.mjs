@@ -4,7 +4,10 @@
 // Start:  node test/dev-server.mjs            -> http://localhost:8788/            (mit Worker/Dropbox)
 //                                              http://localhost:8788/alt.html    (ohne Worker, Dateien in Firestore)
 // Optionen: ALT_REGELN=1 (alte, offene Firestore-Regeln nachbilden)
-// Testkonto Büro: buero@test.ch / test1234     Monteur-PIN: 123456   (Baustelle: #k=<Schlüssel>, ohne Anmeldung)
+// Testkonten (Passwort immer test1234): a.slijepcevic@pe-fabrikation.ch (Haupt-Admin), zeichner@pe-fabrikation.ch,
+// zwei@pe-fabrikation.ch (Zeichner), produktion@pe-fabrikation.ch, buero@test.ch (falsche Domain).
+// Neue Konten: «Konto beantragen»; E-Mail bestätigen im Test: http://localhost:8788/mock/verify?email=…
+// Monteur-PIN: 123456   (Baustelle: #k=<Schlüssel>, ohne Anmeldung)
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { Readable } from 'node:stream';
@@ -24,34 +27,67 @@ const idKey = await gen(), saKey = await gen();
 const pubJwk = { ...(await crypto.subtle.exportKey('jwk', idKey.publicKey)), kid: 'test1', alg: 'RS256', use: 'sig' };
 const saPem = '-----BEGIN PRIVATE KEY-----\n' + Buffer.from(await crypto.subtle.exportKey('pkcs8', saKey.privateKey)).toString('base64') + '\n-----END PRIVATE KEY-----\n';
 const b64u = x => Buffer.from(x).toString('base64url');
+const userVonUid = uid => Object.entries(USERS).find(([, u]) => u.uid === uid);
 async function idToken(uid, anon) {
   const now = Math.floor(Date.now() / 1000);
   const h = b64u(JSON.stringify({ alg: 'RS256', kid: 'test1', typ: 'JWT' }));
-  const c = b64u(JSON.stringify({ iss: 'https://securetoken.google.com/' + PID, aud: PID, sub: uid, user_id: uid, iat: now, exp: now + 3600, firebase: { sign_in_provider: anon ? 'anonymous' : 'password' } }));
+  const u = !anon && userVonUid(uid);
+  const c = b64u(JSON.stringify({ iss: 'https://securetoken.google.com/' + PID, aud: PID, sub: uid, user_id: uid, iat: now, exp: now + 3600, ...(u ? { email: u[0], email_verified: !!u[1].verified } : {}), firebase: { sign_in_provider: anon ? 'anonymous' : 'password' } }));
   const s = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', idKey.privateKey, new TextEncoder().encode(h + '.' + c));
   return h + '.' + c + '.' + b64u(new Uint8Array(s));
 }
 async function uidAus(req) {
   const m = /^Bearer (.+)$/.exec(req.headers.authorization || ''); if (!m) return null;
-  try { const c = await import('../worker/src/index.js').then(w => w.verifyIdToken(m[1], ENV)); return c.sub; } catch (e) { return null; }
+  try { return await import('../worker/src/index.js').then(w => w.verifyIdToken(m[1], ENV)); } catch (e) { return null; }
 }
 
 /* ---------- Datenbank + Regeln ---------- */
 const DB = new Map();
-const USERS = { 'buero@test.ch': { pw: 'test1234', uid: 'buero1' } };
+const USERS = {
+  'a.slijepcevic@pe-fabrikation.ch': { pw: 'test1234', uid: 'boss', verified: true },
+  'zeichner@pe-fabrikation.ch': { pw: 'test1234', uid: 'zei1', verified: true },
+  'zwei@pe-fabrikation.ch': { pw: 'test1234', uid: 'zei2', verified: true },
+  'produktion@pe-fabrikation.ch': { pw: 'test1234', uid: 'prod1', verified: true },
+  'buero@test.ch': { pw: 'test1234', uid: 'buero1', verified: true }
+};
 DB.set('rollen/buero1', { rolle: 'buero' });
+DB.set('benutzer/zei1', { email: 'zeichner@pe-fabrikation.ch', name: 'Zora Zeichner', status: 'aktiv', rolle: 'zeichner', created: Date.now() });
+DB.set('benutzer/zei2', { email: 'zwei@pe-fabrikation.ch', name: 'Zeno Zwei', status: 'aktiv', rolle: 'zeichner', created: Date.now() });
+DB.set('benutzer/prod1', { email: 'produktion@pe-fabrikation.ch', name: 'Produktion', status: 'aktiv', rolle: 'produktion', created: Date.now() });
 const DBX = new Map();
 const sse = new Set();
 const melde = p => { for (const r of sse) r.write(`data: ${JSON.stringify({ path: p })}\n\n`); };
 
-function rolle(uid) { const r = uid && DB.get('rollen/' + uid); return r && r.rolle === 'buero' ? 'buero' : 'extern'; }
-// Bildet firestore.rules nach: nur Büro (anonyme Anmeldung gibt es nicht mehr)
-function erlaubt(art, pfad, uid) {
-  if (!uid) return false;
+// Bildet firestore.rules nach (Konten mit bestätigter PE-Adresse, Freigabe durch Admin, Besitzer pro Objekt)
+const DATEN = ['objekte', 'plaene', 'elemente', 'zugaenge'];
+function konto(c) {
+  if (!c || c.firebase?.sign_in_provider !== 'password') return {};
+  const mail = String(c.email || '').toLowerCase(); const pe = /^[^@\s]+@pe-fabrikation\.ch$/.test(mail); const ok = pe && c.email_verified === true;
+  const b = DB.get('benutzer/' + c.sub); const aktiv = ok && b && b.status === 'aktiv';
+  const admin = (ok && mail === 'a.slijepcevic@pe-fabrikation.ch') || (aktiv && b.rolle === 'admin');
+  return { uid: c.sub, mail, pe, admin, produktion: aktiv && b.rolle === 'produktion', zeichner: aktiv && b.rolle === 'zeichner', aktiv: aktiv || admin };
+}
+function erlaubt(art, pfad, c, neu, alt, where = []) {
+  const k = konto(c); if (!k.uid) return false;
   const [coll, id] = pfad.split('/');
   if (ALT) return ['objekte', 'plaene', 'elemente', 'settings', 'dateien'].includes(coll);
-  if (coll === 'rollen') return art === 'get' && id === uid;
-  if (['objekte', 'plaene', 'elemente', 'settings', 'zugaenge', 'dateien'].includes(coll)) return rolle(uid) === 'buero' && !String(uid).startsWith('anon_');
+  if (coll === 'rollen') return art === 'get' && id === k.uid;
+  if (coll === 'benutzer') {
+    if (art === 'get') return id === k.uid || k.admin;
+    if (art === 'list') return k.admin;
+    if (art === 'create') return k.admin || (k.pe && id === k.uid && neu.status === 'wartend' && neu.rolle === 'zeichner' && neu.email === k.mail && Object.keys(neu).every(x => ['email', 'name', 'status', 'rolle', 'created'].includes(x)));
+    return k.admin;
+  }
+  if (coll === 'settings') return art === 'get' || art === 'list' ? k.aktiv : k.admin;
+  if (coll === 'dateien') return k.admin;
+  if (DATEN.includes(coll)) {
+    if (k.admin) return true;
+    if (art === 'list') return k.produktion || (k.zeichner && where.some(w => w.field === 'besitzer' && w.op === '==' && w.value === k.uid));
+    if (art === 'get') return k.produktion || (k.zeichner && alt && alt.besitzer === k.uid);
+    if (art === 'create') return k.zeichner && neu.besitzer === k.uid;
+    if (art === 'update') return k.zeichner && alt.besitzer === k.uid && neu.besitzer === k.uid;
+    if (art === 'delete') return k.zeichner && alt && alt.besitzer === k.uid;
+  }
   return false;
 }
 function anwenden(alt, data, merge) {
@@ -96,16 +132,19 @@ http.createServer(async (req, res) => {
     // Auth
     if (p === '/mock/jwks') return send(res, 200, { keys: [pubJwk] }, { 'Cache-Control': 'max-age=3600' });
     if (p === '/mock/token') return send(res, 200, await idToken(url.searchParams.get('uid'), url.searchParams.get('anon') === '1'), { 'Content-Type': 'text/plain' });
-    if (p === '/mock/login') { const d = JSON.parse(await body(req)); const u = USERS[d.email]; return u && u.pw === d.pw ? send(res, 200, { uid: u.uid, email: d.email }) : send(res, 400, { code: 'auth/invalid-credential' }); }
+    if (p === '/mock/login') { const d = JSON.parse(await body(req)); const u = USERS[d.email]; return u && u.pw === d.pw ? send(res, 200, { uid: u.uid, email: d.email, verified: !!u.verified }) : send(res, 400, { code: 'auth/invalid-credential' }); }
+    if (p === '/mock/register') { const d = JSON.parse(await body(req)); if (USERS[d.email]) return send(res, 400, { code: 'auth/email-already-in-use' }); if (String(d.pw || '').length < 6) return send(res, 400, { code: 'auth/weak-password' }); USERS[d.email] = { pw: d.pw, uid: 'u_' + Math.random().toString(36).slice(2, 10), verified: false }; return send(res, 200, { uid: USERS[d.email].uid, email: d.email, verified: false }); }
+    if (p === '/mock/verify') { const u = USERS[url.searchParams.get('email')]; if (!u) return send(res, 404, {}); u.verified = true; return send(res, 200, 'E-Mail bestätigt (Test)', { 'Content-Type': 'text/plain; charset=utf-8' }); }
+    if (p === '/mock/userinfo') { const u = userVonUid(url.searchParams.get('uid')); return send(res, 200, u ? { email: u[0], verified: !!u[1].verified } : {}); }
     if (p === '/mock/oauth') return send(res, 200, { access_token: 'sa-token', expires_in: 3600 });
 
     // Firestore (Client)
     if (p === '/mock/db/events') { res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' }); res.write(': ok\n\n'); sse.add(res); req.on('close', () => sse.delete(res)); return; }
     if (p.startsWith('/mock/db/')) {
       const uid = await uidAus(req); const d = JSON.parse(await body(req) || '{}');
-      if (p === '/mock/db/get') { if (!erlaubt('get', d.path, uid)) return send(res, 403, { code: 'permission-denied' }); const x = DB.get(d.path); return send(res, 200, { exists: !!x, data: x || null }); }
+      if (p === '/mock/db/get') { const x = DB.get(d.path); if (!erlaubt('get', d.path, uid, null, x)) return send(res, 403, { code: 'permission-denied' }); return send(res, 200, { exists: !!x, data: x || null }); }
       if (p === '/mock/db/query') {
-        if (!erlaubt('list', d.path, uid)) return send(res, 403, { code: 'permission-denied' });
+        if (!erlaubt('list', d.path, uid, null, null, d.where || [])) return send(res, 403, { code: 'permission-denied' });
         const rows = [...DB.entries()].filter(([k]) => k.split('/').length === 2 && k.startsWith(d.path + '/'))
           .filter(([, v]) => d.where.every(w => w.op === '==' ? v[w.field] === w.value : true)).map(([k, v]) => ({ id: k.split('/')[1], data: v }));
         return send(res, 200, { rows });
@@ -136,7 +175,7 @@ http.createServer(async (req, res) => {
           const key = w.transform.document.split('/documents/')[1];
           if (!DB.has(key)) return send(res, 404, {});
           const x = { ...DB.get(key) };
-          for (const t of w.transform.fieldTransforms) { const arr = [...(x[t.fieldPath] || [])]; for (const v of t.appendMissingElements.values) arr.push(vonFs(v)); x[t.fieldPath] = arr; }
+          for (const t of w.transform.fieldTransforms) { let arr = [...(x[t.fieldPath] || [])]; if (t.appendMissingElements) for (const v of t.appendMissingElements.values) arr.push(vonFs(v)); if (t.removeAllFromArray) for (const v of t.removeAllFromArray.values) { const s = JSON.stringify(vonFs(v)); arr = arr.filter(y => JSON.stringify(y) !== s); } x[t.fieldPath] = arr; }
           DB.set(key, x); melde(key);
         }
         return send(res, 200, {});

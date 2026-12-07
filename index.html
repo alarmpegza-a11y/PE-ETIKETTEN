@@ -304,6 +304,17 @@ dialog::backdrop{background:rgba(18,30,45,.45)}
 /* Toast */
 #toast{position:fixed;left:50%;bottom:calc(22px + env(safe-area-inset-bottom,0px));transform:translate(-50%,20px);background:var(--tinte);color:#fff;padding:10px 16px;border-radius:8px;font-weight:600;font-size:14px;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;z-index:50;max-width:calc(100vw - 32px)}
 #toast.an{opacity:1;transform:translate(-50%,0)}
+.badge{display:inline-block;min-width:18px;padding:0 6px;border-radius:9px;background:#C0392B;color:#fff;font-size:12px;font-weight:700;line-height:18px;text-align:center;margin-left:4px}
+#besitzerFilter select{width:100%;margin:0 0 8px;border:1px solid var(--linie);border-radius:8px;padding:.45em .6em;background:#fff;font:inherit}
+.ma-tab{width:100%;border-collapse:collapse;font-size:14px}
+.ma-tab th{text-align:left;color:var(--stahl);font-weight:600;padding:6px;border-bottom:1px solid var(--linie)}
+.ma-tab td{padding:7px 6px;border-bottom:1px solid var(--beton);vertical-align:middle}
+.ma-tab td small{display:block;color:var(--stahl)}
+.ma-tab select{border:1px solid var(--linie);border-radius:6px;padding:.3em .4em;background:#fff;font:inherit}
+.ma-akt{display:flex;gap:6px;flex-wrap:wrap}
+.st-wartend{color:#B9770E;font-weight:700}.st-aktiv{color:var(--gruen);font-weight:700}.st-gesperrt{color:#C0392B;font-weight:700}
+.lg-karte .lg-info{background:var(--beton);border-radius:8px;padding:10px 12px;margin:10px 0;font-size:14px}
+.lg-zwei{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 #upl{position:fixed;left:50%;top:calc(12px + env(safe-area-inset-top,0px));transform:translateX(-50%);width:min(520px,calc(100vw - 32px));background:#fff;border:1px solid var(--linie);border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.18);padding:10px 14px;z-index:60;font-size:14px;display:none}
 #upl.an{display:block}
 #upl b{display:block;margin-bottom:2px}
@@ -452,8 +463,9 @@ html:has(body.modus-scan),body.modus-scan{overflow-x:hidden;max-width:100%}
     <div class="tb-rechts">
       <span class="sync"></span>
       <a class="btn" href="#produktion">Produktion scannen</a>
-      <button class="btn ghost" data-act="layout">Etiketten-Layout</button>
-      <button class="btn ghost" data-act="einstellungen">Einstellungen</button>
+      <button class="btn ghost" data-act="mitarbeiter" id="btnMitarbeiter" data-nur-admin hidden>Mitarbeiter</button>
+      <button class="btn ghost" data-act="layout" data-nur-admin hidden>Etiketten-Layout</button>
+      <button class="btn ghost" data-act="einstellungen" data-nur-admin hidden>Einstellungen</button>
       <span class="tb-user" id="tbUser"></span>
       <button class="btn ghost" data-act="abmelden" id="btnAbmelden" hidden>Abmelden</button>
     </div>
@@ -463,6 +475,7 @@ html:has(body.modus-scan),body.modus-scan{overflow-x:hidden;max-width:100%}
     <aside class="seite">
       <div class="seite-kopf"><h2>Objekte</h2><span class="seite-akt"><label class="btn sm primary">Excel importieren<input type="file" accept=".xlsx,.xls,.csv" hidden data-excel></label><button class="btn sm" data-act="neuesObjekt">Neues Objekt</button></span></div>
       <input id="objSuche" class="obj-suche" type="search" placeholder="Objekt, Auftrag, Betriebsauftrag suchen …" aria-label="Objekte suchen" autocomplete="off">
+      <div id="besitzerFilter"></div>
       <nav id="objektListe" aria-label="Objekte"></nav>
     </aside>
     <main id="objektBereich"><p class="leer">Verbindung zur Datenbank wird aufgebaut</p></main>
@@ -492,8 +505,8 @@ html:has(body.modus-scan),body.modus-scan{overflow-x:hidden;max-width:100%}
 
 <script type="module">
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
-import { initializeFirestore, getFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, onSnapshot, setDoc, updateDoc, deleteDoc, getDoc, arrayUnion, arrayRemove, Bytes, runTransaction } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
-import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut, sendPasswordResetEmail } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
+import { initializeFirestore, getFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, onSnapshot, setDoc, updateDoc, deleteDoc, getDoc, arrayUnion, arrayRemove, Bytes, runTransaction, query, where, writeBatch } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut, sendPasswordResetEmail, createUserWithEmailAndPassword, sendEmailVerification, updateProfile } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import { getStorage, ref as sRef, uploadBytesResumable, getBlob, deleteObject } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js';
 window.__peStart=true;
 
@@ -534,7 +547,7 @@ const byPos=(a,b)=>(Number(a.fixpos)||1e9)-(Number(b.fixpos)||1e9)||String(a.pos
 const plain=o=>JSON.parse(JSON.stringify(o));
 function toast(msg){ const t=$('#toast'); t.textContent=msg; t.classList.add('an'); clearTimeout(toast._t); toast._t=setTimeout(()=>t.classList.remove('an'),2800); }
 function clean(d){ const o={}; for(const [k,v] of Object.entries(d)) if(typeof v==='string') o[k]=v.trim(); return o; }
-function fire(p){ p.catch(err=>{ console.error(err); toast('Speichern fehlgeschlagen: '+(err.code||err.message)); }); return p; }
+function fire(p){ p.catch(err=>{ console.error(err); toast(err&&err.code==='permission-denied'?'Keine Berechtigung: Das gehört einem anderen Mitarbeiter oder dein Konto ist nicht freigegeben.':'Speichern fehlgeschlagen: '+(err.code||err.message)); }); return p; }
 const LS={
   get(k,d=null){ try{ const v=localStorage.getItem('pe-et-'+k); return v==null?d:JSON.parse(v); }catch(e){ return d; } },
   set(k,v){ try{ localStorage.setItem('pe-et-'+k,JSON.stringify(v)); }catch(e){} }
@@ -551,10 +564,16 @@ const DB={
         r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); r.onblocked=()=>rej(new Error('blockiert'));
       });
     }catch(e){ console.warn('Datei-Cache nur im Arbeitsspeicher:',e); this.db=null; }
+    if(this.db) setTimeout(()=>this.aufraeumen(),20000);
+  },
+  // Lokaler Cache wächst sonst ohne Ende: Dateien, die 60 Tage nicht gebraucht wurden, entfernen
+  aufraeumen(){
+    try{ const grenze=Date.now()-60*864e5; const t=this.db.transaction('files','readwrite'); const c=t.objectStore('files').openCursor();
+      c.onsuccess=()=>{ const k=c.result; if(!k) return; if(!(k.value.t>grenze)) k.delete(); k.continue(); }; }catch(e){}
   },
   req(mode,fn){ return new Promise((res,rej)=>{ const t=this.db.transaction('files',mode); const q=fn(t.objectStore('files')); t.oncomplete=()=>res(q?q.result:undefined); t.onerror=()=>rej(t.error); t.onabort=()=>rej(t.error); }); },
   get(id){ return this.db?this.req('readonly',s=>s.get(id)):Promise.resolve(this.mem.get(id)); },
-  put(o){ if(!this.db){ this.mem.set(o.id,o); return Promise.resolve(); } return this.req('readwrite',s=>s.put(o)); },
+  put(o){ o={...o,t:Date.now()}; if(!this.db){ this.mem.set(o.id,o); return Promise.resolve(); } return this.req('readwrite',s=>s.put(o)); },
   del(id){ if(!this.db){ this.mem.delete(id); return Promise.resolve(); } return this.req('readwrite',s=>s.delete(id)); }
 };
 
@@ -733,7 +752,7 @@ function apiHochladen(pfad,blob,headers,onFortschritt,versuch=0){
 }
 
 /* ---------- Zustand ---------- */
-const S={objekte:[],plaene:[],elemente:[],settings:{},aktivObjekt:null,aktivOrdner:'*',aktivElement:null,auswahl:new Set(),scanElement:null,gestartet:false};
+const S={objekte:[],plaene:[],elemente:[],benutzer:[],filterBesitzer:'*',settings:{},aktivObjekt:null,aktivOrdner:'*',aktivElement:null,auswahl:new Set(),scanElement:null,gestartet:false};
 const obj=id=>S.objekte.find(o=>o.id===id);
 const plan=id=>id?S.plaene.find(p=>p.id===id):null;
 const elem=id=>S.elemente.find(e=>e.id===id);
@@ -746,19 +765,40 @@ const elText=e=>{ const b=String(e.bezeichnung||'').trim(); return e.pos&&!norm(
 const ersteObjektId=()=>{ const f=[...S.objekte].sort((a,b)=>(a.created||0)-(b.created||0))[0]; return f?f.id:null; };
 const lief=e=>{ const o=obj(e.objektId)||{}; return e.lieferdatum||o.lieferdatum||''; };
 function upsert(arr,x){ const i=arr.findIndex(y=>y.id===x.id); if(i<0) arr.push(x); else arr[i]=x; }
-function saveObj(o){ upsert(S.objekte,o); fire(setDoc(ref('objekte',o.id),plain(o))); }
-function savePlan(p){ upsert(S.plaene,p); fire(setDoc(ref('plaene',p.id),plain(p))); }
-function saveElem(e){ upsert(S.elemente,e); fire(setDoc(ref('elemente',e.id),plain(e))); }
+function saveObj(o){ o=mitBesitzer('objekte',o); upsert(S.objekte,o); fire(setDoc(ref('objekte',o.id),plain(o))); }
+function savePlan(p){ p=mitBesitzer('plaene',p); upsert(S.plaene,p); fire(setDoc(ref('plaene',p.id),plain(p))); }
+function saveElem(e){ e=mitBesitzer('elemente',e); upsert(S.elemente,e); fire(setDoc(ref('elemente',e.id),plain(e))); }
 function patch(coll,id,fields){ const x=S[coll].find(y=>y.id===id); if(x) Object.assign(x,fields); fire(updateDoc(ref(coll,id),plain(fields))); }
 function entferne(coll,id){ S[coll]=S[coll].filter(x=>x.id!==id); fire(deleteDoc(ref(coll,id))); }
 function saveSettings(fields){ Object.assign(S.settings,fields); fire(setDoc(ref('settings','app'),plain(fields),{merge:true})); }
-/* Rollen: 'buero' (Konsole, rollen/{uid}), 'monteur' (nach PIN, setzt der Worker), sonst 'extern' (nur lesen) */
-let ROLLE=null, REGELN_ALT=false;
+/* Konten: Anmeldung nur mit bestätigter @pe-fabrikation.ch-Adresse; jede Person beantragt ihr Konto selbst
+   (benutzer/{uid}, Status «wartend»), ein Admin gibt es frei. Der Haupt-Admin gilt immer.
+   ROLLE: 'buero' (Zeichner oder Admin, darf bearbeiten), 'produktion' (alles lesen, nur Produktionsansicht), 'extern'.
+   Zeichner sehen nur ihre eigenen Objekte (Feld «besitzer»), Admins und Produktion alle. */
+const HAUPT_ADMIN='a.slijepcevic@pe-fabrikation.ch';
+const istPeMail=m=>/^[^@\s]+@pe-fabrikation\.ch$/i.test(String(m||'').trim());
+let ROLLE=null, REGELN_ALT=false, ADMIN=false, KONTO=null, KONTO_STATUS=null;
 const istBuero=()=>ROLLE==='buero';
+const istAdmin=()=>ROLLE==='buero'&&ADMIN;
+const istProduktion=()=>ROLLE==='produktion';
+const nurEigene=()=>!ADMIN&&!istProduktion();
+const meineUid=()=>USER&&USER.uid||'';
+// Besitzer neuer Dokumente: bestehender Besitzer, sonst der des Objekts, sonst ich
+function mitBesitzer(coll,x){
+  if(!['objekte','elemente','plaene'].includes(coll)||!x||x.besitzer) return x;
+  const vorh=S[coll].find(y=>y.id===x.id); if(vorh&&vorh.besitzer) return {...x,besitzer:vorh.besitzer};
+  const o=coll==='objekte'?null:obj(x.objektId);
+  const b=(o&&o.besitzer)||meineUid(); return b?{...x,besitzer:b}:x;
+}
+function nameVon(uid){
+  if(!uid) return 'ohne Zuordnung';
+  const b=(S.benutzer||[]).find(x=>x.id===uid); if(b) return b.name||b.email;
+  return uid===meineUid()?((KONTO&&KONTO.name)||(USER&&USER.email)||'ich'):'unbekannt';
+}
 // Monteur: Handy mit gültiger Monteur-Sitzung (PIN, vom Worker geprüft). Büro darf alles.
 const darfMontage=()=>ROLLE==='buero'||(scanModus()&&!!(SCAN.daten&&SCAN.daten.monteur));
 // Büro und Produktion (und alles unter den alten, offenen Regeln) laden die ganze Datenbank, Monteure nur ihr Element
-const volleDaten=()=>istBuero()||REGELN_ALT;
+const volleDaten=()=>istBuero()||istProduktion()||REGELN_ALT;
 
 /* ---------- Enventa: Auftragsnr. + Position ergeben feste IDs ---------- */
 // "NZ 41.03" und "nz41.03" ergeben denselben Schlüssel, damit Etikette und Dateiname zusammenpassen.
@@ -767,7 +807,7 @@ const objektIdFuer=a=>'a_'+schluessel(a);
 const elementIdFuer=(a,p)=>objektIdFuer(a)+'_'+schluessel(p);
 const elemVorgabe=()=>({bezeichnung:'',gewerk:'',geschoss:'',lieferdatum:'',barcode:'',montagePlanId:'',detailPlanId:'',produktionPlanId:'',anzahl:1,status:'geplant',fotos:[],montiert:null});
 // Nur die bekannten Felder mit merge schreiben: Ist der lokale Cache veraltet und das Dokument existiert schon, gehen Pläne, Status und Fotos nicht verloren.
-function anlegen(coll,x,vorgabe){ upsert(S[coll],{...vorgabe,...x}); fire(setDoc(ref(coll,x.id),plain(x),{merge:true})); }
+function anlegen(coll,x,vorgabe){ x=mitBesitzer(coll,x); upsert(S[coll],{...vorgabe,...(S[coll].find(y=>y.id===x.id)||{}),...x}); fire(setDoc(ref(coll,x.id),plain(x),{merge:true})); }
 function findeObjekt(a){ const k=schluessel(a); return obj(objektIdFuer(a))||S.objekte.find(o=>schluessel(o.auftragNr)===k)||null; }
 function findeEnventa(a,p){
   const e=elem(elementIdFuer(a,p)); if(e) return e;
@@ -817,11 +857,13 @@ function syncFehler(err){
 }
 function fehlerZurueck(){ zugriffFehler=false; const b=$('#banner'); b.hidden=true; b.textContent=''; }
 let abmelden=[], listenerLaeuft=false;
+const datenQuelle=name=>nurEigene()?query(collection(fs,name),where('besitzer','==',meineUid())):collection(fs,name);
 function starteListener(neu=false){
   if(listenerLaeuft&&!neu) return; listenerLaeuft=true;
   abmelden.forEach(u=>{ try{ u(); }catch(e){} }); abmelden=[];
+  if(istAdmin()) abmelden.push(onSnapshot(collection(fs,'benutzer'),snap=>{ S.benutzer=snap.docs.map(d=>({...d.data(),id:d.id})); if(S.gestartet&&!document.body.classList.contains('modus-scan')&&!document.body.classList.contains('modus-prod')) renderAll(); maAktualisieren(); },err=>console.warn('Konten nicht ladbar',err)));
   for(const name of ['objekte','plaene','elemente']){
-    abmelden.push(onSnapshot(collection(fs,name),{includeMetadataChanges:true},snap=>{
+    abmelden.push(onSnapshot(datenQuelle(name),{includeMetadataChanges:true},snap=>{
       if(zugriffFehler) fehlerZurueck();
       meta[name]=snap.metadata; syncStatus();
       const geaendert=snap.docChanges().length>0;
@@ -845,8 +887,9 @@ function alleListenerStopp(){
   abmelden.forEach(u=>{ try{ u(); }catch(e){} }); abmelden=[]; listenerLaeuft=false;
   scanStopp();
   if(lisZugaenge){ try{ lisZugaenge(); }catch(e){} lisZugaenge=null; zugaengeStand=null; }
+  if(lisKonto){ try{ lisKonto(); }catch(e){} lisKonto=null; }
   for(const k in bereit) bereit[k]=false; for(const k in meta) delete meta[k];
-  Object.assign(S,{objekte:[],plaene:[],elemente:[],aktivObjekt:null,aktivOrdner:'*',aktivElement:null,scanElement:null,gestartet:false}); S.auswahl.clear();
+  Object.assign(S,{objekte:[],plaene:[],elemente:[],benutzer:[],filterBesitzer:'*',aktivObjekt:null,aktivOrdner:'*',aktivElement:null,scanElement:null,gestartet:false}); S.auswahl.clear();
   aufbewahrungGeprueft=false;
 }
 /* Zugangsschlüssel: Jede Etikette trägt einen zufälligen, nicht erratbaren Schlüssel (#k=…) statt der Nummer.
@@ -859,26 +902,41 @@ function alterSchluessel(id){
   let best=null; for(const [k,z] of zugaengeStand) if(z.id===id&&!vergeben.has(k)&&(!best||z.t>best.t)) best={k,t:z.t};
   return best&&best.k;
 }
-// Erst wenn die Zugänge geladen sind, sonst würde ein neu importiertes Element einen neuen statt seinen alten Schlüssel bekommen
-function sichereZugang(e){ if(e&&!e.zugang&&istBuero()&&zugaengeStand) patch('elemente',e.id,{zugang:alterSchluessel(e.id)||neuerSchluessel()}); return e; }
+// Schlüssel nur per Transaktion vergeben: Haben zwei Tabs/Personen gleichzeitig ein Element offen, gewinnt der erste
+// und alle verwenden denselben. Erst wenn die Zugänge geladen sind (sonst bekäme ein neu importiertes Element nicht seinen alten).
+const ZUGANG_LAEUFT=new Map();
+function zugangSichern(e){
+  if(!e||e.zugang) return Promise.resolve(e&&e.zugang||null);
+  if(!istBuero()||!zugaengeStand) return Promise.resolve(null);
+  if(ZUGANG_LAEUFT.has(e.id)) return ZUGANG_LAEUFT.get(e.id);
+  const k0=alterSchluessel(e.id)||neuerSchluessel();
+  const p=runTransaction(fs,async tx=>{ const sn=await tx.get(ref('elemente',e.id)); if(!sn.exists()) return null; const z=sn.data().zugang; if(z) return z; tx.update(ref('elemente',e.id),{zugang:k0}); return k0; })
+    .then(k=>{ const x=elem(e.id); if(k&&x) x.zugang=k; return k; },err=>{ console.warn('Schlüssel',e.id,err); return null; })
+    .finally(()=>ZUGANG_LAEUFT.delete(e.id));
+  ZUGANG_LAEUFT.set(e.id,p); return p;
+}
+function sichereZugang(e){ if(e&&!e.zugang&&istBuero()&&zugaengeStand) zugangSichern(e).then(k=>{ if(k){ qrCache.clear(); planRender(); } }); return e; }
 function starteZugaenge(){
   if(lisZugaenge||!istBuero()||REGELN_ALT) return;
-  lisZugaenge=onSnapshot(collection(fs,'zugaenge'),{includeMetadataChanges:true},snap=>{ if(snap.metadata.fromCache) return; zugaengeStand=new Map(snap.docs.map(d=>[d.id,{id:d.data().elementId,t:Number(d.data().t)||0}])); zugaengePflegen(); },err=>console.warn('Zugänge nicht ladbar',err));
+  lisZugaenge=onSnapshot(datenQuelle('zugaenge'),{includeMetadataChanges:true},snap=>{ if(snap.metadata.fromCache) return; zugaengeStand=new Map(snap.docs.map(d=>[d.id,{id:d.data().elementId,t:Number(d.data().t)||0,b:d.data().besitzer||'',g:Number(d.data().geloescht)||0}])); zugaengePflegen(); },err=>console.warn('Zugänge nicht ladbar',err));
 }
 /* Gedruckte Etiketten bleiben gültig, auch wenn ein Auftrag gelöscht und neu importiert wird:
    Der Schlüssel eines gelöschten Elements bleibt (innerhalb der Aufbewahrungsfrist) in zugaenge stehen.
    Kommt dasselbe Element (gleiche Betriebsauftragsnr. → gleiche ID «ba_…») wieder, bekommt es den alten Schlüssel zurück. */
 const zugaengePflegen=debounce(()=>{
   if(!zugaengeStand||!istBuero()||REGELN_ALT||!meta.elemente||meta.elemente.fromCache) return;
-  let n=0; const jetzt=Date.now();
-  for(const e of S.elemente) if(!e.zugang&&n++<300) patch('elemente',e.id,{zugang:alterSchluessel(e.id)||neuerSchluessel()});
+  const jetzt=Date.now(); let n1=0, n2=0, n3=0;
+  for(const e of S.elemente) if(!e.zugang&&n1++<300) zugangSichern(e);
   const soll=new Map(S.elemente.filter(e=>e.zugang).map(e=>[e.zugang,e.id]));
-  for(const [k,id] of soll){ const z=zugaengeStand.get(k); if((!z||z.id!==id||!z.t)&&n++<600) fire(setDoc(ref('zugaenge',k),{elementId:id,t:z&&z.id===id&&z.t?z.t:jetzt})); }
+  // Fehler hier still: kurz nach dem Übergeben eines Objekts gehört der Schlüssel schon jemand anderem
+  for(const [k,id] of soll){ const z=zugaengeStand.get(k); const b=(elem(id)||{}).besitzer||meineUid(); if((!z||z.id!==id||!z.t||z.b!==b||z.g)&&n2++<600) setDoc(ref('zugaenge',k),{elementId:id,t:z&&z.id===id&&z.t?z.t:jetzt,besitzer:b,geloescht:0}).catch(e=>console.warn('Zugang',k,e)); }
   // Löschen nur, wenn der Schlüssel zu einem anderen Element gewechselt hat oder die Aufbewahrungsfrist vorbei ist
   const frist=(aufbewahrTage()||3650)*864e5;
-  for(const [k,z] of zugaengeStand) if(!soll.has(k)){
+  // Frist zählt ab dem Löschen des Elements (geloescht), nicht ab dem Alter des Schlüssels
+  for(const [k,z] of zugaengeStand) if(!soll.has(k)&&n3++<900){
     const ersetzt=S.elemente.some(e=>e.id===z.id&&e.zugang&&e.zugang!==k);
-    if((ersetzt||!z.t||jetzt-z.t>frist)&&n++<900) fire(deleteDoc(ref('zugaenge',k)));
+    if(ersetzt||!z.t||(z.g&&jetzt-z.g>frist)) deleteDoc(ref('zugaenge',k)).catch(e=>console.warn('Zugang',k,e));
+    else if(!z.g) updateDoc(ref('zugaenge',k),{geloescht:jetzt}).catch(e=>console.warn('Zugang',k,e));
   }
 },1500);
 function pruefeStart(){
@@ -1021,7 +1079,9 @@ function revokeUrls(){ URLS.splice(0).forEach(u=>URL.revokeObjectURL(u)); }
 function renderAll(){ kopfBenutzer(); renderIntro(); renderObjektListe(); renderObjekt(); renderVorschau(); }
 function kopfBenutzer(){
   const u=$('#tbUser'), b=$('#btnAbmelden'); const mail=USER&&!USER.isAnonymous?USER.email||'':'';
-  if(u) u.textContent=mail; if(b) b.hidden=!mail;
+  if(u) u.textContent=mail?((KONTO&&KONTO.name)||mail)+(istAdmin()?' · Admin':''):''; if(b) b.hidden=!mail;
+  $$('[data-nur-admin]').forEach(x=>{ x.hidden=!istAdmin(); });
+  const mb=$('#btnMitarbeiter'); if(mb){ const n=(S.benutzer||[]).filter(x=>x.status==='wartend').length; mb.innerHTML=`Mitarbeiter${n?`<span class="badge" title="${n} neue Anmeldung${n>1?'en':''}">${n}</span>`:''}`; }
 }
 
 function renderIntro(){
@@ -1038,7 +1098,16 @@ function renderIntro(){
     <button class="btn sm" data-act="introZu">Ausblenden</button></div></section>`;
 }
 
+function renderBesitzerFilter(){
+  const box=$('#besitzerFilter'); if(!box) return;
+  if(!istAdmin()){ box.innerHTML=''; S.filterBesitzer='*'; return; }
+  const zahl=uid=>S.objekte.filter(o=>(o.besitzer||'')===uid).length;
+  const leute=[...new Set([...S.objekte.map(o=>o.besitzer||''),...(S.benutzer||[]).filter(b=>b.status==='aktiv'&&b.rolle!=='produktion').map(b=>b.id)])]
+    .sort((a,b)=>nameVon(a).localeCompare(nameVon(b),'de'));
+  box.innerHTML=`<select data-besitzer-filter aria-label="Objekte von Mitarbeiter"><option value="*">Alle Mitarbeiter (${S.objekte.length} Objekte)</option>${leute.map(u=>`<option value="${h(u)}" ${S.filterBesitzer===u?'selected':''}>${h(nameVon(u))} (${zahl(u)})</option>`).join('')}</select>`;
+}
 function renderObjektListe(){
+  renderBesitzerFilter();
   const list=$('#objektListe');
   const alle=[...S.objekte].sort((a,b)=>(a.created||0)-(b.created||0));
   const obs=alle.filter(objektPasst);
@@ -1046,13 +1115,14 @@ function renderObjektListe(){
     const n=S.elemente.filter(e=>e.objektId===o.id).length;
     const aktiv=o.id===S.aktivObjekt; const tage=restTage(o);
     return `<button class="obj-item${aktiv?' aktiv':''}" data-obj="${o.id}" ${aktiv?'aria-current="true"':''}>
-      <span class="obj-name">${h(o.name)}</span><span class="obj-sub">${h(o.kunde||'Ohne Kunde')}${o.auftragNr?` · ${h(o.auftragNr)}`:''}</span><span class="obj-count" title="Elemente">${n}</span>
+      <span class="obj-name">${h(o.name)}</span><span class="obj-sub">${h(o.kunde||'Ohne Kunde')}${o.auftragNr?` · ${h(o.auftragNr)}`:''}${istAdmin()?` · ${h(nameVon(o.besitzer))}`:''}</span><span class="obj-count" title="Elemente">${n}</span>
       ${tage!=null&&tage<=14?`<span class="obj-frist">wird in ${tage} Tag${tage===1?'':'en'} gelöscht, vorher «Montage speichern»</span>`:''}</button>
       ${aktiv?ordnerListe(o):''}`;
   }).join(''):alle.length?'<p class="leer">Kein Objekt gefunden.</p>':'<p class="leer">Noch kein Objekt vorhanden.</p>';
 }
 // Suche: Objektname, Kunde, Auftragsnr., Unterordner, Betriebsauftrag oder Bezeichnung eines Elements
 function objektPasst(o){
+  if(istAdmin()&&S.filterBesitzer!=='*'&&(o.besitzer||'')!==S.filterBesitzer) return false;
   const q=norm($('#objSuche')&&$('#objSuche').value);
   if(!q) return true;
   const t=[o.name,o.kunde,o.auftragNr,o.strasse,o.plzOrt,...(o.ordner||[]).map(x=>x.name)].map(norm).join(' ');
@@ -1080,16 +1150,29 @@ function enventaBereinigen(){
   for(const e of S.elemente) if(e.artikel&&e.gewerk) patch('elemente',e.id,{gewerk:''});
   for(const o of S.objekte){ const n=ohneNr(o.name); if(n&&n!==o.name&&S.elemente.some(e=>e.objektId===o.id&&e.artikel)) patch('objekte',o.id,{name:n}); }
 }
+// Daten aus der Zeit vor den Konten bekommen einen Besitzer: Objekte den Admin, Elemente und Pläne den Besitzer ihres Objekts
+function besitzerNachtragen(){
+  const ich=meineUid(); if(!ich) return;
+  for(const o of S.objekte) if(!o.besitzer) patch('objekte',o.id,{besitzer:ich});
+  for(const coll of ['elemente','plaene']) for(const x of S[coll]) if(!x.besitzer){ const o=obj(x.objektId); patch(coll,x.id,{besitzer:(o&&o.besitzer)||ich}); }
+}
 function pruefeAufbewahrung(){
   if(aufbewahrungGeprueft||!S.gestartet||!navigator.onLine||!istBuero()) return;
   if(document.body.classList.contains('modus-scan')||document.body.classList.contains('modus-prod')) return;
   if(!['objekte','elemente','plaene','settings'].every(k=>meta[k]&&!meta[k].fromCache)) return;
   aufbewahrungGeprueft=true;
+  if(istAdmin()) besitzerNachtragen();
   // Einmalig: früher gespeicherte 28 Tage auf 8 Wochen anheben, bevor gelöscht wird
-  if(!S.settings.aufbewahrung8w){ const alt=parseInt(S.settings.aufbewahrungTage,10); saveSettings(alt===28||!isFinite(alt)?{aufbewahrungTage:AUFBEWAHRUNG_STANDARD,aufbewahrung8w:true}:{aufbewahrung8w:true}); }
-  enventaBereinigen();
+  if(istAdmin()&&!S.settings.aufbewahrung8w){ const alt=parseInt(S.settings.aufbewahrungTage,10); saveSettings(alt===28||!isFinite(alt)?{aufbewahrungTage:AUFBEWAHRUNG_STANDARD,aufbewahrung8w:true}:{aufbewahrung8w:true}); }
+  if(istAdmin()) enventaBereinigen();
   const alt=S.objekte.filter(o=>{ const d=loeschDatum(o); return d!=null&&d<Date.now(); });
   if(!alt.length) return;
+  // Sicherheit: Geht die Uhr dieses PCs falsch, würde zu viel gelöscht. Darum mit der Zeit des Servers vergleichen.
+  fetch(WORKER_URL+'/api/health',{cache:'no-store'}).then(r=>{ const srv=Date.parse(r.headers.get('Date')||''); if(!srv||Math.abs(srv-Date.now())>864e5) throw new Error('Uhr weicht ab'); aufbewahrungLoeschen(alt); })
+    .catch(err=>console.warn('Aufbewahrung: nicht gelöscht',err));
+}
+function aufbewahrungLoeschen(alt){
+  alt=alt.filter(o=>obj(o.id)); if(!alt.length) return;
   alt.forEach(objektLoeschen);
   if(!obj(S.aktivObjekt)){ S.aktivObjekt=ersteObjektId(); S.aktivOrdner='*'; S.aktivElement=null; }
   renderAll();
@@ -1168,6 +1251,7 @@ function renderObjekt(){
         <div><dt>Adresse</dt><dd>${[o.strasse,o.plzOrt].filter(Boolean).map(h).join(', ')||'–'}</dd></div>
         <div><dt>Auftrag</dt><dd>${h(o.auftragNr)||'–'}</dd></div>
         <div><dt>Lieferdatum</dt><dd>${fmt(o.lieferdatum)}</dd></div>
+        ${istAdmin()?`<div><dt>Zeichner</dt><dd>${h(nameVon(o.besitzer))} <button class="btn sm" data-act="objektUebergeben">Übergeben</button></dd></div>`:''}
         ${loeschDatum(o)!=null?`<div><dt>Automatisch gelöscht am</dt><dd class="frist${restTage(o)<=14?' bald':''}">${fmtDatum(loeschDatum(o))} <button class="btn sm" data-act="objektBehalten" title="Frist um ${aufbewahrTage()||AUFBEWAHRUNG_STANDARD} Tage verlängern">Behalten</button></dd></div>`:''}
       </dl></div>
       <div class="block-aktionen">
@@ -1316,7 +1400,7 @@ async function fingerabdruck(buf){
 async function planHochladen(file,art,objektId,buf){
   const id=uid(); const hash=await fingerabdruck(buf);
   // Produktionspläne nur wiederverwenden, wenn sie schon auf die Holzliste geprüft wurden
-  const gleich=hash&&S.plaene.find(x=>x.hash===hash&&x.fileId&&x.fertig!==false&&(art!=='produktion'||x.holzGeprueft));
+  const gleich=hash&&S.plaene.find(x=>x.hash===hash&&x.objektId===objektId&&x.fileId&&x.fertig!==false&&(art!=='produktion'||x.holzGeprueft));
   if(gleich){
     savePlan({id,objektId,art,name:file.name,fileId:gleich.fileId,hash,url:'',size:gleich.size||file.size,created:Date.now(),fertig:true,...(gleich.holz?{holz:gleich.holz}:{}),...(gleich.holzGeprueft?{holzGeprueft:true}:{})});
     return {planId:id,done:Promise.resolve()};
@@ -1347,7 +1431,7 @@ async function formPlaene(form,d,e){
     if(f&&pdfPruefen(f)){
       const alt=e[feldVon(art)];
       const r=await planHochladen(f,art,e.objektId,await f.arrayBuffer()); d[feldVon(art)]=r.planId; laeufe.push(r.done);
-      if(alt&&alt!==r.planId) setTimeout(()=>planFreigeben(alt,e.id),0);
+      if(alt&&alt!==r.planId) r.done.then(()=>planFreigeben(alt,e.id),()=>{});
     }
   }
   if(laeufe.length){ toast('Plan wird hochgeladen'); Promise.all(laeufe).then(()=>toast('Plan hochgeladen und zugewiesen'),()=>{}); }
@@ -1359,7 +1443,8 @@ async function elementePlanSetzen(eids,art,file){
   const r=await planHochladen(file,art,els[0].objektId,await file.arrayBuffer());
   const alte=new Set();
   for(const e of els){ const alt=e[feldVon(art)]; if(alt&&alt!==r.planId) alte.add(alt); patch('elemente',e.id,{[feldVon(art)]:r.planId}); }
-  alte.forEach(pid=>planFreigeben(pid,''));
+  // Erst nach erfolgreichem Upload: schlägt er fehl, bleibt der alte Plan als Datei erhalten
+  r.done.then(()=>alte.forEach(pid=>planFreigeben(pid,'')),()=>{});
   return r;
 }
 const elementPlanSetzen=(eid,art,file)=>elementePlanSetzen([eid],art,file);
@@ -1434,7 +1519,11 @@ function pdfLib(){
   if(window.PDFLib) return Promise.resolve(window.PDFLib);
   if(!pdfLibLaden) pdfLibLaden=new Promise((res,rej)=>{
     const s=document.createElement('script'); s.src='https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js';
-    s.onload=()=>res(window.PDFLib); s.onerror=()=>{ pdfLibLaden=null; rej(new Error('pdf-lib nicht ladbar')); };
+    s.onload=()=>{ const P=window.PDFLib.PDFPage.prototype, orig=P.drawText;
+      // Standardschriften (WinAnsi) kennen z. B. «ć» oder «≥» nicht: in die Grundform umwandeln statt abzubrechen
+      P.drawText=function(t,o){ return orig.call(this,String(t).replace(/[^\u0000-\u00ff€–—‘’“”•…]/g,c=>c.normalize('NFD').replace(/[\u0300-\u036f]/g,'')||'?'),o); };
+      res(window.PDFLib); };
+    s.onerror=()=>{ pdfLibLaden=null; rej(new Error('pdf-lib nicht ladbar')); };
     document.head.appendChild(s);
   });
   return pdfLibLaden;
@@ -1660,7 +1749,8 @@ async function massenUpload(files,art){
   const vs=[];
   try{ for(const x of bz.k){
     pruefFortschritt('Pläne werden geprüft',x.i+1,pdfs.length);
-    if(x.ziel) vs.push({ids:bz.codeEls.get(x.ziel),bad:x.ziel,rolle:x.rolle,quelle:'bad',sicher:true});
+    if(x.ziel&&x.rolle==='weitere'&&art!=='detail') vs.push({ids:[],unnoetig:x.code,nurEiner:true,sicher:false});
+    else if(x.ziel) vs.push({ids:bz.codeEls.get(x.ziel),bad:x.ziel,rolle:x.rolle,quelle:'bad',sicher:true});
     else if(x.alt) vs.push({ids:[],alt:x.alt,sicher:false});
     else if(x.unnoetig) vs.push({ids:[],unnoetig:x.code,sicher:false});
     else vs.push(await dateiVorschlag(x.f,els));
@@ -1681,7 +1771,7 @@ async function massenUpload(files,art){
   const status=v=>{
     if(v.bad) return `<span class="zu-ok">${v.rolle==='haupt'?ARTEN[art]:'weiterer '+ARTEN[art]}</span><br><small class="leer">Bad Typ ${h(v.bad)}, ${v.ids.length} Element${v.ids.length>1?'e':''}</small>`;
     if(v.alt) return `<span class="zu-nein">ältere Version</span><br><small class="leer">neuer: ${h(planKopf(v.alt).nr||v.alt)} ${h(planKopf(v.alt).index)}</small>`;
-    if(v.unnoetig) return `<span class="zu-nein">nicht nötig</span><br><small class="leer">Bad Typ ${h(v.unnoetig)} kommt hier nicht vor</small>`;
+    if(v.unnoetig) return `<span class="zu-nein">nicht nötig</span><br><small class="leer">${v.nurEiner?`Bad Typ ${h(v.unnoetig)} hat schon einen ${ARTEN[art]} (nur einer pro Element)`:`Bad Typ ${h(v.unnoetig)} kommt hier nicht vor`}</small>`;
     if(!v.ids.length) return '<span class="zu-nein">kein Treffer</span>';
     if(v.sicher) return `<span class="zu-ok">passt</span><br><small class="leer">${quelle[v.quelle]}</small>`;
     return `<span class="zu-pruefen">bitte wählen</span><br><small class="leer">Vorschlag: ${h(v.typ?`${v.typ} (${v.ids.length} Elemente)`:elText(elem(v.ids[0])||{}))}</small>`;
@@ -1722,10 +1812,10 @@ async function massenUpload(files,art){
     vor(); const x=await elementePlanSetzen(ids,art,hx.f); if(x) laeufe.push(x.done);
     if(art==='detail'){
       const neu=[];
-      for(const y of kx) if(y!==hx){ vor(); const z=await planHochladen(y.f,'detail',o.id,await y.f.arrayBuffer()); neu.push(z.planId); laeufe.push(z.done); }
+      const fertig=[]; for(const y of kx) if(y!==hx){ vor(); const z=await planHochladen(y.f,'detail',o.id,await y.f.arrayBuffer()); neu.push(z.planId); laeufe.push(z.done); fertig.push(z.done); }
       const alte=new Set();
       for(const id of ids){ const e=elem(id); ((e&&e.detailWeitere)||[]).forEach(pid=>{ if(!neu.includes(pid)) alte.add(pid); }); patch('elemente',id,{detailWeitere:neu}); }
-      setTimeout(()=>alte.forEach(pid=>planFreigeben(pid,'')),0);
+      Promise.all(fertig).then(()=>alte.forEach(pid=>planFreigeben(pid,'')),()=>{});
     }
     ids.forEach(id=>doppelt.add(id));
   }
@@ -1741,7 +1831,7 @@ async function massenUpload(files,art){
   }
   }finally{ pruefFortschritt(null); }
   renderAll();
-  if(laeufe.length) Promise.allSettled(laeufe).then(r=>{ const f=r.filter(x=>x.status==='rejected').length; toast(f?`${f} ${ARTEN[art]}${f>1?'e':''} nicht hochgeladen, bitte nochmals versuchen`:`${laeufe.length} ${laeufe.length>1?MEHRZAHL[art]:ARTEN[art]} hochgeladen`); });
+  if(laeufe.length) Promise.allSettled(laeufe).then(r=>{ const f=r.filter(x=>x.status==='rejected').length; toast(f?`${f} ${f>1?MEHRZAHL[art]:ARTEN[art]} nicht hochgeladen, bitte nochmals versuchen`:`${laeufe.length} ${laeufe.length>1?MEHRZAHL[art]:ARTEN[art]} hochgeladen`); });
 }
 
 /* ---------- Excel-Import «Planung Betriebsaufträge» aus Enventa ---------- */
@@ -1836,6 +1926,8 @@ async function importExcel(file){
         const vorh=obj(x.id); if(!vorh) x.created=Date.now();
         anlegen('objekte',x,vorh||{strasse:'',plzOrt:'',lieferdatum:''}); o=obj(x.id);
       }
+      // Neuer Import in ein bestehendes Objekt: Aufbewahrung ab heute neu, sonst würde die neue Lieferung mit der alten gelöscht
+      if(o&&o.created&&aufbewahrTage()>0){ const bis=Date.now()+aufbewahrTage()*864e5; if(!(Number(o.behaltenBis)>=bis)&&Date.now()-Number(o.created)>864e5) patch('objekte',o.id,{behaltenBis:bis}); }
       const ordnerId=lf?lieferungFinden(o,lf):((obj(o.id)||o).ordner||[]).some(x=>x.id===liefWahl)?liefWahl:'';
       auftraege.set(key,{o,n:0,ordnerId});
     }
@@ -1846,7 +1938,7 @@ async function importExcel(file){
     if(a.ordnerId) x.ordnerId=a.ordnerId;
     const vorh=elem(x.id);
     // Wechselt das Element das Objekt, ziehen seine Pläne mit
-    if(vorh&&vorh.objektId!==a.o.id) Object.keys(ARTEN).forEach(art=>{ const pid=vorh[feldVon(art)]; if(plan(pid)) patch('plaene',pid,{objektId:a.o.id}); });
+    if(vorh&&vorh.objektId!==a.o.id) planIdsVon(vorh).forEach(pid=>{ if(plan(pid)) patch('plaene',pid,{objektId:a.o.id,besitzer:a.o.besitzer||meineUid()}); });
     if(vorh) aktualisiert++; else { neu++; x.anzahl=Math.max(1,Math.round(Number(w(z.r,'menge bestellt'))||1)); x.created=Date.now(); }
     anlegen('elemente',x,vorh||elemVorgabe());
   }
@@ -1879,11 +1971,18 @@ function lieferungAusFormular(d){
 }
 function lieferungNeu(lf){ return {id:uid(),name:lieferName(lf.haus,lf.geschosse),haus:lf.haus,geschosse:lf.geschosse,ausfuehrung:[]}; }
 // Gleiche Lieferung (Haus + Geschosse) wiederverwenden, sonst neu anlegen. Gibt die ID zurück.
+// Lieferungen eines Objekts ändern: sofort lokal, auf dem Server per Transaktion auf dem aktuellen Stand,
+// damit gleichzeitige Änderungen (zwei Importe, Ausführungspläne) nicht verloren gehen. aendern() muss mehrfach anwendbar sein.
+function ordnerAendern(oid,aendern){
+  const o=obj(oid); if(o) o.ordner=aendern(o.ordner||[]);
+  runTransaction(fs,async tx=>{ const sn=await tx.get(ref('objekte',oid)); if(!sn.exists()) return; tx.update(ref('objekte',oid),{ordner:plain(aendern(sn.data().ordner||[]))}); })
+    .catch(err=>{ if(err&&err.code==='permission-denied') return fire(Promise.reject(err)); const x=obj(oid); if(x) fire(updateDoc(ref('objekte',oid),{ordner:plain(x.ordner||[])})); });
+}
 function lieferungFinden(o,lf){
   const name=lieferName(lf.haus,lf.geschosse);
-  const vorh=(o.ordner||[]).find(x=>String(x.name||'').trim().toLowerCase()===name.toLowerCase()); if(vorh) return vorh.id;
+  const vorh=((obj(o.id)||o).ordner||[]).find(x=>String(x.name||'').trim().toLowerCase()===name.toLowerCase()); if(vorh) return vorh.id;
   const neu=lieferungNeu(lf);
-  patch('objekte',o.id,{ordner:[...(o.ordner||[]),neu]}); return neu.id;
+  ordnerAendern(o.id,l=>l.some(x=>x.id===neu.id)?l:[...l,neu]); return neu.id;
 }
 function liefOptionen(o,sel){
   // «Neue Lieferung» steht zuoberst und ist vorgewählt: Jeder Import ist eine eigene Lieferung, ausser man wählt bewusst eine bestehende
@@ -1902,9 +2001,8 @@ async function ausfHochladen(ordnerId,files){
   const pdfs=files.filter(pdfPruefen); if(!pdfs.length) return;
   const ids=[], laeufe=[];
   for(const f of pdfs){ const r=await planHochladen(f,'ausfuehrung',o.id,await f.arrayBuffer()); patch('plaene',r.planId,{ordnerId}); ids.push(r.planId); laeufe.push(r.done); }
-  const oo=obj(o.id)||o;
-  patch('objekte',o.id,{ordner:(oo.ordner||[]).map(x=>x.id===ordnerId?{...x,ausfuehrung:[...new Set([...(x.ausfuehrung||[]),...ids])]}:x)});
-  renderAll(); toast(`${ids.length} Ausführungsplan${ids.length>1?'pläne':''} werden hochgeladen`.replace('Ausführungsplanpläne','Ausführungspläne'));
+  ordnerAendern(o.id,l=>l.map(x=>x.id===ordnerId?{...x,ausfuehrung:[...new Set([...(x.ausfuehrung||[]),...ids])]}:x));
+  renderAll(); toast(ids.length>1?`${ids.length} Ausführungspläne werden hochgeladen`:'Ausführungsplan wird hochgeladen');
   Promise.all(laeufe).then(()=>toast(`${ids.length===1?'Ausführungsplan':ids.length+' Ausführungspläne'} gespeichert`),()=>{});
 }
 // Alte Funktion (Unterordner nach Namen), nur noch für ältere Aufrufe
@@ -1933,7 +2031,7 @@ function elementLoeschen(e){
 function planLoeschenIntern(p){
   // Die Datei nur löschen, wenn kein anderer Plan dieselbe Datei verwendet
   if(p.fileId&&!S.plaene.some(x=>x.id!==p.id&&x.fileId===p.fileId)) delFile(p.fileId);
-  if(p.art==='ausfuehrung'){ const o=obj(p.objektId); if(o) patch('objekte',o.id,{ordner:(o.ordner||[]).map(x=>x.id===p.ordnerId?{...x,ausfuehrung:(x.ausfuehrung||[]).filter(i=>i!==p.id)}:x)}); }
+  if(p.art==='ausfuehrung'&&obj(p.objektId)) ordnerAendern(p.objektId,l=>l.map(x=>x.id===p.ordnerId?{...x,ausfuehrung:(x.ausfuehrung||[]).filter(i=>i!==p.id)}:x));
   entferne('plaene',p.id);
   for(const e of S.elemente){
     const f={};
@@ -1973,6 +2071,12 @@ const ACT={
     const o={...d,id:schluessel(d.auftragNr)?objektIdFuer(d.auftragNr):uid(),created:Date.now(),ordner:[l1]};
     saveObj(o); S.aktivObjekt=o.id; S.aktivOrdner=l1.id; S.aktivElement=null; S.auswahl.clear(); renderAll(); toast(`Objekt angelegt mit Lieferung «${l1.name}»`);
   },
+  mitarbeiter(){ if(istAdmin()) mitarbeiterDialog(); },
+  objektUebergeben(){ objektUebergeben().catch(err=>{ console.error(err); toast('Übergeben fehlgeschlagen: '+(err.code||err.message)); }); },
+  kontoNeuPruefen(){ kontoNeuPruefen(); },
+  bestaetigungSenden(){ bestaetigungSenden(); },
+  registrierenZeigen(){ renderLogin('registrieren'); },
+  loginZeigen(){ $('#login').innerHTML=''; renderLogin(''); },
   holzlisteAuftrag(){ holzlisteAuftrag().catch(err=>{ console.error(err); pruefFortschritt(null); toast('Holzliste nicht möglich: '+err.message); }); },
   async objektBearbeiten(){
     const o=obj(S.aktivObjekt); if(!o) return;
@@ -2095,6 +2199,7 @@ const ACT={
   },
   // Etiketten-Layout mit Live-Vorschau. Testdruck druckt mit den eingestellten Werten, gespeichert wird erst mit «Speichern».
   async layout(){
+    if(!istAdmin()) return;
     const l=layout(); const o=obj(S.aktivObjekt);
     const e=elem(S.aktivElement)||(o&&elementeVon(o.id)[0])||S.elemente[0];
     let gruppe='';
@@ -2204,8 +2309,12 @@ async function drucken(els,einmal=false){
   if(!els.length){ toast('Keine Etiketten ausgewählt'); return; }
   if(!await druckHinweis()) return;
   if(!zugaengeStand){ starteZugaenge(); toast('Etiketten-Schlüssel werden noch geladen. Bitte in ein paar Sekunden nochmals drucken.'); return; }
-  els.forEach(sichereZugang);
-  if(els.some(e=>!e.zugang)){ toast('Etiketten-Schlüssel fehlen noch. Bitte in ein paar Sekunden nochmals drucken.'); return; }
+  await Promise.all(els.filter(e=>!e.zugang).map(zugangSichern));
+  if(els.some(e=>!(elem(e.id)||e).zugang)){ toast('Etiketten-Schlüssel fehlen noch (Element noch nicht gespeichert). Bitte in ein paar Sekunden nochmals drucken.'); return; }
+  els=els.map(e=>elem(e.id)||e);
+  // Schlüssel beim Worker registrieren, bevor gedruckt wird
+  try{ await Promise.all(els.map(e=>{ const z=zugaengeStand.get(e.zugang); return z&&z.id===e.id&&!z.g?null:setDoc(ref('zugaenge',e.zugang),{elementId:e.id,t:Date.now(),besitzer:e.besitzer||meineUid(),geloescht:0}); })); }
+  catch(err){ toast('Etiketten-Schlüssel konnten nicht gespeichert werden ('+(err.code||err.message)+'). Bitte nochmals drucken.'); return; }
   qrCache.clear();
   // Jede Etikette so oft wie bei «Anzahl» eingestellt (Testdruck: einmal)
   const a=$('#print-area'); a.innerHTML=els.map(e=>{ const l=labelHTML(e); return einmal?l:l.repeat(anz(e)); }).join('');
@@ -2346,7 +2455,7 @@ function pkZeichnen(id){
       const teilen=navigator.canShare&&c.file&&navigator.canShare({files:[c.file]});
       el.innerHTML=kopf+`</div><div class="pk-akt"><a class="btn primary" href="${c.url}" target="_blank" rel="noopener">PDF öffnen</a>${teilen?`<button class="btn" data-pk-teilen="${id}">Senden / Speichern</button>`:''}<a class="btn" href="${c.url}" download="${h(p.name)}">Herunterladen</a></div>`;
     }else{
-      const txt={fehlt:'Die Datei ist nicht in der Datenbank. Der Upload im Büro wurde wohl nicht abgeschlossen, bitte dort neu hochladen.',unvollstaendig:'Die Datei ist unvollständig. Der Upload im Büro wurde wohl abgebrochen, bitte dort neu hochladen.',netz:'Keine Verbindung oder zu langsam. Bitte erneut versuchen.'}[c.fehler]||'Die Datei konnte nicht geladen werden.';
+      const txt={fehlt:'Die Datei ist nicht in der Datenbank. Der Upload im Büro wurde wohl nicht abgeschlossen, bitte dort neu hochladen.',unvollstaendig:'Die Datei ist unvollständig. Der Upload im Büro wurde wohl abgebrochen, bitte dort neu hochladen.',netz:'Keine Verbindung oder zu langsam. Bitte erneut versuchen.',uebertragung:'Die Datei wird gerade in den neuen Speicher übertragen. Bitte in ein paar Minuten nochmals versuchen.',abgelaufen:'Dieser Auftrag ist nicht mehr online (Aufbewahrungsfrist abgelaufen). Bitte im Büro nachfragen.'}[c.fehler]||'Die Datei konnte nicht geladen werden.';
       el.innerHTML=kopf+`<span class="pk-status fehler">${h(txt)}</span></div><div class="pk-akt"><button class="btn primary" data-pk-laden="${id}">Erneut versuchen</button></div>`;
     }
   });
@@ -2590,7 +2699,7 @@ function renderProduktion(){
         <label class="pd-modus">Nach dem Scan <select data-pd-modus>
           <option value="download" ${pdModus()==='download'?'selected':''}>PDF herunterladen und öffnen</option>
           <option value="anzeigen" ${pdModus()==='anzeigen'?'selected':''}>nur hier anzeigen</option></select></label>
-        ${syncBadge()}<a class="btn" href="#">Zur Verwaltung</a></header>
+        ${syncBadge()}${istProduktion()?'<button class="btn" data-act="abmelden">Abmelden</button>':'<a class="btn" href="#">Zur Verwaltung</a>'}</header>
       <form class="pd-form" id="pdForm" autocomplete="off"><input id="pdNr" inputmode="numeric" placeholder="Betriebsauftrag scannen oder eintippen" aria-label="Betriebsauftrag"><button class="btn" type="submit">Plan öffnen</button></form>
       <div class="pd-info" id="pdInfo"><span>Barcode auf der Etikette scannen. Geht der Scanner nicht, die Nummer unter dem Barcode eintippen und Enter drücken.</span></div>
       <div class="pd-leer" id="pdLeer">Bereit zum Scannen</div>
@@ -2754,45 +2863,84 @@ async function scanFotos(e,files,von){
 }
 
 /* ---------- Anmeldung und Rollen ---------- */
-let AUTH_BEREIT=false;
-function rolleMerken(){ if(USER&&ROLLE) LS.set('rolle',{uid:USER.uid,rolle:ROLLE}); }
+let AUTH_BEREIT=false, rolleSeq=0, lisKonto=null;
+function rolleMerken(){ if(USER&&ROLLE) LS.set('rolle',{uid:USER.uid,rolle:ROLLE,admin:ADMIN,konto:KONTO}); }
+// Liefert false, wenn inzwischen eine neuere Prüfung läuft
 async function rolleLaden(user){
-  // Gemerkt wird nur, was Server oder PIN bestätigt haben. Ein anonymes Gerät gilt nie aus dem Speicher als «Büro».
-  const gemerkt=(()=>{ const m=LS.get('rolle'); const r=m&&m.uid===user.uid?m.rolle:null; return user.isAnonymous&&r==='buero'?null:r; })();
-  let merken=true;
-  try{
-    const d=await getDoc(ref('rollen',user.uid));
-    const r=d.exists()?d.data().rolle:null;
-    ROLLE=r==='buero'?'buero':'extern'; REGELN_ALT=false;
-  }catch(err){
-    merken=false;
-    if(err.code==='permission-denied'){
-      // Alte, offene Firestore-Regeln: Verhalten wie bisher. Mit Worker zählt für Fotos der PIN.
-      REGELN_ALT=true;
-      ROLLE=!user.isAnonymous?'buero':'extern';
-    }else{ console.warn('Rolle nicht ladbar',err); ROLLE=gemerkt||(user.isAnonymous?'extern':'buero'); }
+  const seq=++rolleSeq;
+  let rolle='extern', admin=false, konto=null, status=null;
+  const mail=String(user.email||'').toLowerCase();
+  if(!istPeMail(mail)) status='domain';
+  else if(!user.emailVerified) status='unbestaetigt';
+  else{
+    let fehler=null;
+    try{ const d=await getDoc(ref('benutzer',user.uid)); konto=d.exists()?d.data():null; }catch(err){ fehler=err; }
+    if(fehler&&fehler.code!=='permission-denied'){
+      // Offline: zuletzt bestätigter Stand dieses Geräts
+      console.warn('Konto nicht ladbar',fehler); const m=LS.get('rolle');
+      if(m&&m.uid===user.uid){ rolle=m.rolle; admin=!!m.admin; konto=m.konto||null; status=rolle==='extern'?'wartend':'aktiv'; }
+      else status='wartend';
+    }else if(mail===HAUPT_ADMIN){
+      rolle='buero'; admin=true; status='aktiv';
+      // Eigener Eintrag, damit der Haupt-Admin in der Mitarbeiterliste erscheint
+      if(!konto||konto.status!=='aktiv'||konto.rolle!=='admin'){ konto={...(konto||{}),email:mail,name:(konto&&konto.name)||user.displayName||'Ajdin Slijepčević',status:'aktiv',rolle:'admin',created:(konto&&konto.created)||Date.now()}; setDoc(ref('benutzer',user.uid),konto,{merge:true}).catch(e=>console.warn(e)); }
+    }else if(!konto) status='keinAntrag';
+    else if(konto.status==='wartend') status='wartend';
+    else if(konto.status!=='aktiv') status='gesperrt';
+    else{ status='aktiv'; admin=konto.rolle==='admin'; rolle=konto.rolle==='produktion'?'produktion':'buero'; }
   }
-  if(merken) rolleMerken();
+  if(seq!==rolleSeq||USER!==user) return false;
+  ROLLE=rolle; ADMIN=admin; KONTO=konto; KONTO_STATUS=status; REGELN_ALT=false;
+  if(status==='aktiv') rolleMerken();
+  return true;
 }
+const loginGrund=()=>!USER?'':(KONTO_STATUS||'');
 function renderLogin(grund){
   document.body.classList.add('modus-login');
-  const box=$('#login');
-  if(grund==='rolle'){
-    box.innerHTML=`<div class="lg"><div class="lg-karte">${logoMarkup()}<h1>Kein Büro-Zugang</h1>
-      <p>Angemeldet als ${h(USER&&USER.email||'')}. Dieses Konto hat keine Büro-Berechtigung. Bitte beim Administrator melden.</p>
-      <button class="btn" data-act="abmelden">Abmelden</button></div></div>`;
+  const box=$('#login'); const mail=h(USER&&USER.email||'');
+  const karte=(titel,inhalt)=>`<div class="lg"><div class="lg-karte">${logoMarkup()}<h1>${titel}</h1>${inhalt}</div></div>`;
+  const abm='<button class="btn" data-act="abmelden">Abmelden</button>';
+  if(grund!=='wartend'&&lisKonto){ try{ lisKonto(); }catch(e){} lisKonto=null; }
+  if(grund==='domain'){ box.innerHTML=karte('Kein Zugang',`<p>Angemeldet als ${mail}.</p><p class="lg-info">Das Tool ist nur mit einer Adresse <b>@pe-fabrikation.ch</b> nutzbar.</p><div class="lg-zwei">${abm}</div>`); return; }
+  if(grund==='unbestaetigt'){
+    // Bestehende Konten (vor der Umstellung angelegt) bekommen den Link beim ersten Mal automatisch
+    try{ const k='pe-best-'+USER.uid; if(!sessionStorage.getItem(k)){ sessionStorage.setItem(k,'1'); sendEmailVerification(USER).catch(e=>console.warn(e)); } }catch(e){}
+    box.innerHTML=karte('E-Mail bestätigen',`<p>Wir haben einen Bestätigungslink an <b>${mail}</b> gesendet.</p>
+      <p class="lg-info">1. E-Mail öffnen (auch im Spam-Ordner schauen)<br>2. Auf den Link klicken<br>3. Hier auf «Ich habe bestätigt» klicken</p>
+      <div class="lg-zwei"><button class="btn primary" data-act="kontoNeuPruefen">Ich habe bestätigt</button><button class="btn" data-act="bestaetigungSenden">Link nochmals senden</button>${abm}</div>`); return; }
+  if(grund==='keinAntrag'){ box.innerHTML=karte('Zugang beantragen',`<p>Angemeldet als ${mail}. Für dieses Konto gibt es noch keinen Zugang.</p>
+      <form id="antragForm" novalidate><label class="feld"><span>Vor- und Nachname</span><input name="name" required autocomplete="name" value="${h(USER&&USER.displayName||'')}"></label>
+      <p class="lg-fehler" id="antragFehler" role="alert"></p><div class="lg-zwei"><button class="btn primary" type="submit">Zugang beantragen</button>${abm}</div></form>`); return; }
+  if(grund==='wartend'){
+    box.innerHTML=karte('Wartet auf Freigabe',`<p>Dein Zugang (${mail}) ist beantragt.</p><p class="lg-info">Ein Admin muss ihn noch freigeben. Sobald das passiert ist, geht das Tool hier automatisch auf.</p><div class="lg-zwei"><button class="btn" data-act="kontoNeuPruefen">Neu prüfen</button>${abm}</div>`);
+    // Freigabe live abwarten
+    if(!lisKonto&&USER) lisKonto=onSnapshot(ref('benutzer',USER.uid),sn=>{ const d=sn.exists()?sn.data():null; if(d&&d.status!=='wartend') kontoNeuPruefen(); },()=>{});
+    return;
+  }
+  if(grund==='gesperrt'){ box.innerHTML=karte('Zugang gesperrt',`<p>Der Zugang für ${mail} ist gesperrt. Bitte beim Admin melden.</p><div class="lg-zwei">${abm}</div>`); return; }
+  if(grund==='registrieren'){
+    box.innerHTML=karte('Zugang beantragen',`<p>Nur mit deiner Firmen-Adresse <b>@pe-fabrikation.ch</b>. Danach E-Mail bestätigen, ein Admin gibt den Zugang frei.</p>
+      <form id="regForm" novalidate>
+        <label class="feld"><span>Vor- und Nachname</span><input name="name" required autocomplete="name"></label>
+        <label class="feld"><span>E-Mail</span><input name="email" type="email" required autocomplete="username" placeholder="vorname.nachname@pe-fabrikation.ch"></label>
+        <label class="feld"><span>Passwort (mind. 8 Zeichen)</span><input name="passwort" type="password" required autocomplete="new-password"></label>
+        <label class="feld"><span>Passwort wiederholen</span><input name="passwort2" type="password" required autocomplete="new-password"></label>
+        <p class="lg-fehler" id="regFehler" role="alert"></p>
+        <button class="btn primary gross" type="submit">Zugang beantragen</button>
+      </form><button class="lg-link" type="button" data-act="loginZeigen">Zurück zur Anmeldung</button>`);
     return;
   }
   if($('#loginForm')) return;
   box.innerHTML=`<div class="lg"><div class="lg-karte">${logoMarkup()}<h1>Element-Etiketten</h1>
-    <p>Anmeldung für Büro und Produktion. Monteure brauchen keine Anmeldung, sie scannen einfach den QR-Code.</p>
+    <p>Anmeldung für Büro und Produktion mit der Adresse @pe-fabrikation.ch. Monteure brauchen keine Anmeldung, sie scannen einfach den QR-Code.</p>
     <form id="loginForm" novalidate>
       <label class="feld"><span>E-Mail</span><input name="email" type="email" autocomplete="username" required></label>
       <label class="feld"><span>Passwort</span><input name="passwort" type="password" autocomplete="current-password" required></label>
       <p class="lg-fehler" id="loginFehler" role="alert"></p>
       <button class="btn primary gross" type="submit">Anmelden</button>
     </form>
-    <button class="lg-link" type="button" data-act="passwortVergessen">Passwort vergessen?</button></div></div>`;
+    <button class="lg-link" type="button" data-act="passwortVergessen">Passwort vergessen?</button>
+    <button class="lg-link" type="button" data-act="registrierenZeigen">Noch kein Konto? Zugang beantragen</button></div></div>`;
 }
 async function anmelden(f){
   const d=Object.fromEntries(new FormData(f)); const fe=$('#loginFehler'); fe.textContent='';
@@ -2805,11 +2953,108 @@ async function anmelden(f){
     btn.disabled=false; btn.textContent='Anmelden';
   }
 }
+async function registrieren(f){
+  const d=Object.fromEntries(new FormData(f)); const fe=$('#regFehler'); fe.textContent='';
+  const name=String(d.name||'').trim().replace(/\s+/g,' '), email=String(d.email||'').trim().toLowerCase(), pw=String(d.passwort||''), pw2=String(d.passwort2||'');
+  if(name.length<3){ fe.textContent='Bitte Vor- und Nachname eingeben.'; return; }
+  if(!istPeMail(email)){ fe.textContent='Nur Adressen @pe-fabrikation.ch sind erlaubt.'; return; }
+  if(pw.length<8){ fe.textContent='Das Passwort braucht mindestens 8 Zeichen.'; return; }
+  if(pw!==pw2){ fe.textContent='Die beiden Passwörter sind nicht gleich.'; return; }
+  const btn=f.querySelector('button[type=submit]'); btn.disabled=true; btn.textContent='Wird gesendet';
+  try{
+    const c=await createUserWithEmailAndPassword(AUTH,email,pw);
+    try{ await updateProfile(c.user,{displayName:name}); }catch(e){}
+    await setDoc(ref('benutzer',c.user.uid),{email,name,status:'wartend',rolle:'zeichner',created:Date.now()});
+    try{ sessionStorage.setItem('pe-best-'+c.user.uid,'1'); await sendEmailVerification(c.user); }catch(e){ console.warn(e); }
+    if(await rolleLaden(c.user)) route();
+  }catch(err){
+    fe.textContent={'auth/email-already-in-use':'Für diese E-Mail gibt es schon ein Konto. Bitte anmelden (Passwort vergessen? hilft weiter).','auth/weak-password':'Das Passwort ist zu schwach.','auth/invalid-email':'Die E-Mail-Adresse ist ungültig.','auth/operation-not-allowed':'Die Registrierung ist in Firebase nicht erlaubt. Bitte beim Admin melden.','auth/admin-restricted-operation':'Die Registrierung ist in Firebase gesperrt. Bitte beim Admin melden.','auth/network-request-failed':'Keine Verbindung.'}[err.code]||('Fehlgeschlagen ('+(err.code||err.message)+')');
+    btn.disabled=false; btn.textContent='Zugang beantragen';
+  }
+}
+async function zugangBeantragen(f){
+  const name=String(new FormData(f).get('name')||'').trim(); const fe=$('#antragFehler');
+  if(name.length<3){ fe.textContent='Bitte Vor- und Nachname eingeben.'; return; }
+  try{ await setDoc(ref('benutzer',USER.uid),{email:String(USER.email||'').toLowerCase(),name,status:'wartend',rolle:'zeichner',created:Date.now()}); if(await rolleLaden(USER)) route(); }
+  catch(err){ fe.textContent='Fehlgeschlagen ('+(err.code||err.message)+')'; }
+}
+async function kontoNeuPruefen(){
+  const u=USER; if(!u) return;
+  try{ await u.reload(); await u.getIdToken(true); }catch(e){ console.warn(e); }
+  const vorher=KONTO_STATUS;
+  if(await rolleLaden(u)){ if(KONTO_STATUS==='aktiv'){ alleListenerStopp(); } route(); if(vorher===KONTO_STATUS&&vorher==='unbestaetigt') toast('Noch nicht bestätigt. Bitte zuerst auf den Link in der E-Mail klicken.'); }
+}
+async function bestaetigungSenden(){
+  try{ await sendEmailVerification(USER); toast('Bestätigungslink gesendet an '+USER.email); }
+  catch(err){ toast(err.code==='auth/too-many-requests'?'Zu viele Versuche, bitte in ein paar Minuten nochmals.':'Senden fehlgeschlagen ('+(err.code||err.message)+')'); }
+}
 async function passwortVergessen(){
   const i=$('#loginForm [name=email]'); const email=(i&&i.value||'').trim(); const fe=$('#loginFehler');
   if(!email){ if(fe) fe.textContent='Bitte zuerst die E-Mail eintragen.'; if(i) i.focus(); return; }
   try{ await sendPasswordResetEmail(AUTH,email); toast('E-Mail zum Zurücksetzen wurde gesendet'); }
   catch(err){ if(fe) fe.textContent='Senden fehlgeschlagen ('+(err.code||err.message)+')'; }
+}
+
+/* ---------- Admin: Mitarbeiter freigeben, Rollen, Objekte übergeben ---------- */
+const ROLLEN_TEXT={zeichner:'Zeichner',produktion:'Produktion',admin:'Admin'};
+const STATUS_TEXT={wartend:'Wartet auf Freigabe',aktiv:'Aktiv',gesperrt:'Gesperrt'};
+function maInhalt(){
+  const reihe={wartend:0,aktiv:1,gesperrt:2};
+  const liste=[...(S.benutzer||[])].sort((a,b)=>(reihe[a.status]??3)-(reihe[b.status]??3)||String(a.name||a.email).localeCompare(String(b.name||b.email),'de'));
+  if(!liste.length) return '<p class="leer">Noch keine Konten.</p>';
+  return `<table class="ma-tab"><thead><tr><th>Mitarbeiter</th><th>Rolle</th><th>Status</th><th>Objekte</th><th></th></tr></thead><tbody>${liste.map(b=>{
+    const haupt=String(b.email||'').toLowerCase()===HAUPT_ADMIN, ich=b.id===meineUid(), fest=haupt||ich;
+    const nObj=S.objekte.filter(o=>o.besitzer===b.id).length, nEl=S.elemente.filter(e=>e.besitzer===b.id).length;
+    const akt=[];
+    if(b.status==='wartend') akt.push(`<button class="btn sm primary" data-ma="freigeben|${h(b.id)}">Freigeben</button>`,`<button class="btn sm danger" data-ma="ablehnen|${h(b.id)}">Ablehnen</button>`);
+    if(b.status==='aktiv'&&!fest) akt.push(`<button class="btn sm" data-ma="sperren|${h(b.id)}">Sperren</button>`);
+    if(b.status==='gesperrt') akt.push(`<button class="btn sm" data-ma="freigeben|${h(b.id)}">Entsperren</button>`,`<button class="btn sm danger" data-ma="ablehnen|${h(b.id)}">Entfernen</button>`);
+    if(nObj) akt.push(`<button class="btn sm ghost" data-ma="objekte|${h(b.id)}">Objekte zeigen</button>`);
+    return `<tr><td><b>${h(b.name||'–')}</b><small>${h(b.email||'')}${haupt?' · Haupt-Admin':''}</small></td>
+      <td>${fest?h(ROLLEN_TEXT[b.rolle]||b.rolle):`<select data-ma-rolle="${h(b.id)}">${Object.entries(ROLLEN_TEXT).map(([k,v])=>`<option value="${k}" ${b.rolle===k?'selected':''}>${v}</option>`).join('')}</select>`}</td>
+      <td class="st-${h(b.status)}">${h(STATUS_TEXT[b.status]||b.status)}</td>
+      <td>${nObj}<small>${nEl} Elemente</small></td><td><div class="ma-akt">${akt.join('')}</div></td></tr>`; }).join('')}</tbody></table>`;
+}
+function maAktualisieren(){ const box=$('#maListe'); if(box) box.innerHTML=maInhalt(); }
+async function mitarbeiterDialog(){
+  const n=(S.benutzer||[]).filter(b=>b.status==='wartend').length;
+  await dialog('Mitarbeiter',`<p>${n?`<b>${n} neue Anmeldung${n>1?'en':''}</b> warten auf Freigabe. `:''}Zeichner sehen nur ihre eigenen Objekte. Admins sehen alle und geben Konten frei. Produktion sieht alle Objekte, ändert aber nichts.</p>
+    <div id="maListe">${maInhalt()}</div>
+    <p class="leer">Neue Mitarbeitende beantragen ihren Zugang selbst über «Noch kein Konto? Zugang beantragen» auf der Anmeldeseite (nur mit @pe-fabrikation.ch).</p>`,{ok:'Schliessen',info:true,breit:true});
+}
+async function maAktion(wert){
+  const [akt,uid]=wert.split('|'); const b=(S.benutzer||[]).find(x=>x.id===uid); if(!b||!istAdmin()) return;
+  if(akt==='objekte'){ S.filterBesitzer=uid; const d=$('#dlg'); if(d&&d.open) d.close(); S.aktivObjekt=(S.objekte.find(o=>o.besitzer===uid)||{}).id||S.aktivObjekt; S.aktivOrdner='*'; renderAll(); return; }
+  if(uid===meineUid()||String(b.email||'').toLowerCase()===HAUPT_ADMIN){ toast('Das eigene Konto und der Haupt-Admin können hier nicht geändert werden'); return; }
+  try{
+    if(akt==='freigeben'){ await updateDoc(ref('benutzer',uid),{status:'aktiv',freigegebenVon:meineUid(),freigegebenAm:Date.now()}); toast(`${b.name||b.email} ist freigegeben`); }
+    else if(akt==='sperren'){ await updateDoc(ref('benutzer',uid),{status:'gesperrt'}); toast(`${b.name||b.email} ist gesperrt`); }
+    else if(akt==='ablehnen'){
+      if(S.objekte.some(o=>o.besitzer===uid)){ toast('Hat noch Objekte. Zuerst die Objekte einem anderen Mitarbeiter übergeben.'); return; }
+      if(!await bestaetigen('Konto entfernen?',`${b.name||b.email} (${b.email}) wird aus der Liste entfernt. Die Person kann später erneut einen Zugang beantragen.`,'Entfernen')) return;
+      await deleteDoc(ref('benutzer',uid)); toast('Entfernt');
+    }
+  }catch(err){ toast('Fehlgeschlagen: '+(err.code||err.message)); }
+}
+async function maRolle(uid,rolle){
+  const b=(S.benutzer||[]).find(x=>x.id===uid); if(!b||!istAdmin()||!ROLLEN_TEXT[rolle]) return;
+  try{ await updateDoc(ref('benutzer',uid),{rolle}); toast(`${b.name||b.email}: ${ROLLEN_TEXT[rolle]}`); }catch(err){ toast('Fehlgeschlagen: '+(err.code||err.message)); maAktualisieren(); }
+}
+async function objektUebergeben(){
+  const o=obj(S.aktivObjekt); if(!o||!istAdmin()) return;
+  const kand=new Map((S.benutzer||[]).filter(b=>b.status==='aktiv'&&b.rolle!=='produktion').map(b=>[b.id,b.name||b.email]));
+  if(!kand.has(meineUid())) kand.set(meineUid(),nameVon(meineUid()));
+  const r=await dialog('Objekt übergeben',`<p>«${h(o.name)}» gehört heute <b>${h(nameVon(o.besitzer))}</b>. Mit allen Elementen, Plänen und Etiketten übergeben an:</p>
+    <label class="feld voll"><span>Neuer Zeichner</span><select name="an">${[...kand].sort((a,b)=>a[1].localeCompare(b[1],'de')).map(([id,n])=>`<option value="${h(id)}" ${id===o.besitzer?'selected':''}>${h(n)}</option>`).join('')}</select></label>
+    <p class="leer">Gedruckte Etiketten bleiben gültig.</p>`,{ok:'Übergeben'});
+  if(!r||!r.data.an||r.data.an===o.besitzer) return;
+  const an=r.data.an; const els=S.elemente.filter(e=>e.objektId===o.id); const ids=new Set(els.map(e=>e.id));
+  const ops=[['objekte',o.id],...els.map(e=>['elemente',e.id]),...S.plaene.filter(p=>p.objektId===o.id).map(p=>['plaene',p.id])];
+  const keys=zugaengeStand?[...zugaengeStand].filter(([,z])=>ids.has(z.id)).map(([k])=>k):els.map(e=>e.zugang).filter(Boolean);
+  ops.push(...keys.map(k=>['zugaenge',k]));
+  for(let i=0;i<ops.length;i+=400){ const bt=writeBatch(fs); for(const [c,id] of ops.slice(i,i+400)) bt.update(ref(c,id),{besitzer:an}); await bt.commit(); }
+  for(const [c,id] of ops){ const x=(S[c]||[]).find(y=>y.id===id); if(x) x.besitzer=an; }
+  renderAll(); toast(`Übergeben an ${nameVon(an)}`);
 }
 function regelnHinweis(){
   const b=$('#banner');
@@ -2825,7 +3070,7 @@ function regelnHinweis(){
    geht nichts verloren: Beim nächsten Öffnen geht es weiter, Erledigtes wird übersprungen. */
 let migrationLaeuft=false, autoMigrationGeplant=false;
 function autoMigration(){
-  if(autoMigrationGeplant||!DROPBOX||!istBuero()||!navigator.onLine) return;
+  if(autoMigrationGeplant||!DROPBOX||!istAdmin()||!navigator.onLine) return;
   if(!['objekte','plaene','elemente'].every(k=>meta[k]&&!meta[k].fromCache)) return;
   const offen=S.plaene.some(p=>p.fileId&&!istDbx(p.fileId))||S.elemente.some(e=>(e.fotos||[]).some(f=>f&&f.id&&!istDbx(f.id)));
   if(!offen) return;
@@ -2906,6 +3151,7 @@ async function migration(auto=false){
 /* ---------- Ereignisse ---------- */
 document.addEventListener('click',ev=>{
   const t=ev.target;
+  const ma=t.closest('[data-ma]'); if(ma){ ev.preventDefault(); maAktion(ma.dataset.ma); return; }
   const fk=t.closest('[data-foto-knopf]');
   if(fk&&!fotoFrei()){ ev.preventDefault(); codeAbfragen(fk.dataset.fotoKnopf); return; }
   if(t.closest('[data-code-abbruch]')){ const d=$('#dlg'); if(d.open) d.close(); return; }
@@ -2943,6 +3189,8 @@ document.addEventListener('submit',ev=>{
   if(ev.target.id==='pdForm'){ ev.preventDefault(); pdZeigen($('#pdNr').value); }
   if(ev.target.id==='codeDlg'){ ev.preventDefault(); codePruefenUndOeffnen(ev.target); }
   if(ev.target.id==='loginForm'){ ev.preventDefault(); anmelden(ev.target); }
+  if(ev.target.id==='regForm'){ ev.preventDefault(); registrieren(ev.target); }
+  if(ev.target.id==='antragForm'){ ev.preventDefault(); zugangBeantragen(ev.target); }
 });
 // PDF auf M, D oder P ziehen; Excel irgendwo ins Fenster ziehen
 const zielZelle=ev=>ev.target.closest&&ev.target.closest('[data-pz]');
@@ -2978,6 +3226,10 @@ document.addEventListener('change',async ev=>{
   const t=ev.target;
   if(t.matches('[data-upload]')){
     const files=[...t.files]; t.value=''; massenUpload(files,t.dataset.upload);
+  }else if(t.matches('[data-ma-rolle]')){
+    maRolle(t.dataset.maRolle,t.value);
+  }else if(t.matches('[data-besitzer-filter]')){
+    S.filterBesitzer=t.value; const erst=S.objekte.filter(objektPasst)[0]; if(erst&&!S.objekte.filter(objektPasst).some(o=>o.id===S.aktivObjekt)){ S.aktivObjekt=erst.id; S.aktivOrdner='*'; S.aktivElement=null; } renderAll();
   }else if(t.matches('[data-pd-modus]')){
     LS.set('pdModus',t.value); toast(t.value==='download'?'Pläne werden nach dem Scan heruntergeladen':'Pläne werden nur hier angezeigt'); const i=$('#pdNr'); if(i) i.focus();
   }else if(t.matches('[data-excel]')){
@@ -3055,8 +3307,10 @@ function route(){
     if(m){ renderScan(m[1]); return; }
     scanVeraltet(); return;
   }
-  // Büro und Produktion: nur mit Büro-Anmeldung
-  if(!istBuero()){ renderLogin(USER&&!USER.isAnonymous?'rolle':''); return; }
+  // Büro und Produktion: nur mit freigegebenem Konto
+  if(!istBuero()&&!istProduktion()){ renderLogin(loginGrund()); return; }
+  // Produktion sieht nur die Produktionsansicht
+  if(istProduktion()&&!prod){ history.replaceState(null,'','#produktion'); route(); return; }
   document.body.classList.remove('modus-login');
   scanStopp(); starteListener(); starteZugaenge(); regelnHinweis(); kopfBenutzer();
   if(!S.gestartet){ laedt(); return; }
@@ -3083,7 +3337,7 @@ async function init(){
     // Alte anonyme Sitzung (vor der Umstellung) beenden: Baustelle braucht keine Anmeldung mehr
     if(user.isAnonymous){ signOut(AUTH).catch(()=>{}); return; }
     authFehler=null; fehlerZurueck();
-    await rolleLaden(user); if(USER!==user) return;
+    if(!await rolleLaden(user)) return;
     route();
   });
 }

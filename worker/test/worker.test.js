@@ -15,10 +15,11 @@ const saKey = await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modul
 const pubJwk = { ...(await crypto.subtle.exportKey('jwk', idKey.publicKey)), kid: 'k1', alg: 'RS256', use: 'sig' };
 const saPem = '-----BEGIN PRIVATE KEY-----\n' + Buffer.from(await crypto.subtle.exportKey('pkcs8', saKey.privateKey)).toString('base64') + '\n-----END PRIVATE KEY-----\n';
 
-async function token(uid, { anonym = false, key = idKey.privateKey, aud = PID, exp = 3600 } = {}) {
+const MAILS = { zeich1: 'z.eins@pe-fabrikation.ch', zeich2: 'z.zwei@pe-fabrikation.ch', prod1: 'produktion@pe-fabrikation.ch', wart1: 'neu@pe-fabrikation.ch', boss: 'A.Slijepcevic@pe-fabrikation.ch', fremd1: 'jemand@gmail.com', mont1: 'm@pe-fabrikation.ch' };
+async function token(uid, { anonym = false, key = idKey.privateKey, aud = PID, exp = 3600, email = MAILS[uid], verified = true } = {}) {
   const now = Math.floor(Date.now() / 1000);
   const h = b64url(JSON.stringify({ alg: 'RS256', kid: 'k1', typ: 'JWT' }));
-  const c = b64url(JSON.stringify({ iss: 'https://securetoken.google.com/' + aud, aud, sub: uid, iat: now - 10, exp: now + exp, firebase: { sign_in_provider: anonym ? 'anonymous' : 'password' } }));
+  const c = b64url(JSON.stringify({ iss: 'https://securetoken.google.com/' + aud, aud, sub: uid, iat: now - 10, exp: now + exp, ...(email && !anonym ? { email, email_verified: verified } : {}), firebase: { sign_in_provider: anonym ? 'anonymous' : 'password' } }));
   const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(h + '.' + c));
   return h + '.' + c + '.' + b64url(new Uint8Array(sig));
 }
@@ -60,7 +61,7 @@ globalThis.fetch = async (input, init = {}) => {
       const key = w.transform.document.split('/documents/')[1];
       if (!FS.has(key)) return new Response('{}', { status: 404 });
       const d = { ...FS.get(key) };
-      for (const t of w.transform.fieldTransforms) { const arr = [...(d[t.fieldPath] || [])]; for (const v of t.appendMissingElements.values) { const x = vonFs(v); if (!arr.some(y => JSON.stringify(y) === JSON.stringify(x))) arr.push(x); } d[t.fieldPath] = arr; }
+      for (const t of w.transform.fieldTransforms) { const arr = [...(d[t.fieldPath] || [])]; if (t.appendMissingElements) for (const v of t.appendMissingElements.values) { const x = vonFs(v); if (!arr.some(y => JSON.stringify(y) === JSON.stringify(x))) arr.push(x); } let neu = arr; if (t.removeAllFromArray) for (const v of t.removeAllFromArray.values) { const x = JSON.stringify(vonFs(v)); neu = neu.filter(y => JSON.stringify(y) !== x); } d[t.fieldPath] = neu; }
       FS.set(key, d);
     }
     return Response.json({});
@@ -101,8 +102,12 @@ const PDF = new TextEncoder().encode('%PDF-1.4\n' + 'x'.repeat(5000) + '\n%%EOF'
 beforeEach(() => {
   FS = new Map(); DBX = new Map(); calls = [];
   Object.assign(__test.MEM, { dbx: null, sa: null, rate: new Map(), pin: new Map() });
-  fsDoc('rollen', 'buero1', { rolle: 'buero' });
-  fsDoc('rollen', 'mont1', { rolle: 'monteur' });
+  fsDoc('rollen', 'mont1', { rolle: 'buero' });   // alte Rolle gilt nicht mehr
+  fsDoc('benutzer', 'zeich1', { status: 'aktiv', rolle: 'zeichner' });
+  fsDoc('benutzer', 'zeich2', { status: 'aktiv', rolle: 'zeichner' });
+  fsDoc('benutzer', 'prod1', { status: 'aktiv', rolle: 'produktion' });
+  fsDoc('benutzer', 'wart1', { status: 'wartend', rolle: 'zeichner' });
+  fsDoc('benutzer', 'fremd1', { status: 'aktiv', rolle: 'admin' });
   fsDoc('objekte', 'obj1', { name: 'Feldblumenweg' });
   fsDoc('elemente', 'el1', { objektId: 'obj1', pos: 'NZ 41.03', fotos: [] });
 });
@@ -147,22 +152,39 @@ test('Büro-Dateien: ohne, falsches, fremdes, abgelaufenes Token abgewiesen', as
   assert.equal((await dat(p, { tok: await token('x', { exp: -120 }) })).status, 401);
 });
 
-test('Büro-Dateien: nur Rolle Büro darf lesen, schreiben, löschen', async () => {
+test('Büro-Dateien: nur freigegebene PE-Konten', async () => {
   const p = 'plaene/a_26-0412/mwm7abc12.pdf';
   assert.equal((await hoch(await token('anon1', { anonym: true }), p)).status, 403);
-  assert.equal((await hoch(await token('mont1'), p)).status, 403, 'alte Rolle «monteur» gilt nicht mehr');
-  const r = await hoch(await token('buero1'), p);
+  assert.equal((await hoch(await token('mont1'), p)).status, 403, 'alte Rolle in rollen/ gilt nicht mehr');
+  assert.equal((await hoch(await token('wart1'), p)).status, 403, 'noch nicht freigegeben');
+  assert.equal((await hoch(await token('fremd1'), p)).status, 403, 'fremde E-Mail-Domain');
+  assert.equal((await hoch(await token('zeich1', { verified: false }), p)).status, 403, 'E-Mail nicht bestätigt');
+  const r = await hoch(await token('zeich1'), p);
   assert.equal(r.status, 200); assert.equal((await r.json()).id, 'dbx:' + p);
   assert.equal((await dat(p, { tok: await token('anon1', { anonym: true }) })).status, 403, 'Anonyme dürfen nicht lesen');
-  const g = await dat(p, { tok: await token('buero1') });
+  const g = await dat(p, { tok: await token('zeich1') });
   assert.equal(g.status, 200); assert.deepEqual(new Uint8Array(await g.arrayBuffer()), PDF);
+  assert.equal((await dat(p, { tok: await token('prod1') })).status, 200, 'Produktion darf lesen');
+  assert.equal((await dat(p, { method: 'DELETE', tok: await token('prod1') })).status, 403, 'Produktion darf nicht löschen');
   assert.equal((await dat(p, { method: 'DELETE', tok: await token('anon1', { anonym: true }) })).status, 403);
-  assert.equal((await dat(p, { method: 'DELETE', tok: await token('buero1') })).status, 200);
+  assert.equal((await dat(p, { method: 'DELETE', tok: await token('zeich1') })).status, 200);
   assert.equal(DBX.size, 0);
 });
 
+test('Büro-Dateien: Zeichner nur eigene Objekte, Haupt-Admin alles', async () => {
+  fsDoc('objekte', 'objA', { name: 'A', besitzer: 'zeich1' });
+  const p = 'plaene/objA/x1.pdf';
+  assert.equal((await hoch(await token('zeich1'), p)).status, 200);
+  assert.equal((await dat(p, { tok: await token('zeich2') })).status, 403, 'fremdes Objekt lesen');
+  assert.equal((await dat(p, { method: 'DELETE', tok: await token('zeich2') })).status, 403, 'fremdes Objekt löschen');
+  assert.equal((await dat(p, { tok: await token('boss') })).status, 200, 'Haupt-Admin ohne Konto-Eintrag');
+  fsDoc('elemente', 'elA', { objektId: 'objA', besitzer: 'zeich1' });
+  assert.equal((await hoch(await token('zeich2'), 'fotos/elA/f1.jpg', JPG, 'image/jpeg')).status, 403, 'Foto in fremdes Element');
+  assert.equal((await hoch(await token('zeich1'), 'fotos/elA/f1.jpg', JPG, 'image/jpeg')).status, 200);
+});
+
 test('Plan-Upload: kein PDF, zu gross, nie überschreiben, Pfad-Tricks', async () => {
-  const t = await token('buero1');
+  const t = await token('zeich1');
   assert.equal((await hoch(t, 'plaene/obj1/x1.pdf', new TextEncoder().encode('<html>'))).status, 415);
   assert.equal((await dat('plaene/obj1/x1.pdf', { method: 'POST', tok: t, body: PDF, headers: { 'Content-Length': String(60 * 1048576) } })).status, 413);
   assert.equal((await hoch(t, 'plaene/obj1/x1.pdf')).status, 200);
@@ -260,9 +282,14 @@ test('Sitzung: PIN-Wechsel macht alte Sitzungen ungültig', async () => {
   assert.equal(r.status, 403);
 });
 
-test('me liefert Rolle (nur Büro oder extern)', async () => {
-  assert.equal((await (await call('/api/me', { tok: await token('buero1') })).json()).rolle, 'buero');
-  assert.equal((await (await call('/api/me', { tok: await token('mont1') })).json()).rolle, 'extern');
+test('me liefert Rolle', async () => {
+  const rolle = async u => (await (await call('/api/me', { tok: await token(u) })).json()).rolle;
+  assert.equal(await rolle('zeich1'), 'zeichner');
+  assert.equal(await rolle('prod1'), 'produktion');
+  assert.equal(await rolle('boss'), 'admin');
+  assert.equal(await rolle('wart1'), 'extern');
+  assert.equal(await rolle('mont1'), 'extern');
+  assert.equal(await rolle('fremd1'), 'extern');
 });
 
 test('Hilfsfunktionen', () => {

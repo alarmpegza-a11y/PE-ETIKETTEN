@@ -11,6 +11,7 @@ export const collection = (fs, name) => ({ type: 'coll', path: name });
 export const doc = (fs, ...p) => ({ type: 'doc', path: p.join('/'), id: p[p.length - 1] });
 export const where = (field, op, value) => ({ field, op, value });
 export const query = (coll, ...w) => ({ type: 'query', path: coll.path, where: w });
+export const writeBatch = () => { const ops = []; return { set: (r, d, o) => ops.push(() => setDoc(r, d, o)), update: (r, d) => ops.push(() => updateDoc(r, d)), delete: r => ops.push(() => deleteDoc(r)), commit: async () => { for (const f of ops) await f(); } }; };
 export const arrayUnion = (...v) => ({ __op: 'arrayUnion', v });
 export const arrayRemove = (...v) => ({ __op: 'arrayRemove', v });
 export const deleteField = () => DEL;
@@ -76,7 +77,7 @@ export function onSnapshot(ref, a, b, c) {
       else { const s = await getDocs(ref); if (aktiv && s.__sig !== alt) { const prev = alt; alt = s.__sig; next(qSnap(JSON.parse(s.__sig), prev)); } }
     } catch (e) { if (aktiv && err) err(e); }
   };
-  const l = { check: p => { const coll = ref.path.split('/')[0]; if (p === ref.path || p.split('/')[0] === coll || p.startsWith('rollen/')) run(); } };
+  const l = { check: p => { const coll = ref.path.split('/')[0]; if (p === ref.path || p.split('/')[0] === coll || p.startsWith('rollen/') || p.startsWith('benutzer/')) run(); } };
   LIS.add(l); run();
   return () => { aktiv = false; LIS.delete(l); };
 }

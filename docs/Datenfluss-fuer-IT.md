@@ -38,12 +38,14 @@ Baustelle (Handy, OHNE Anmeldung)
 
 | Wer | Wie | Darf |
 |---|---|---|
-| **Büro / Produktion** | Firebase-Konto (E-Mail/Passwort), Rolle `buero` von Hand in der Konsole gesetzt, **keine Selbstregistrierung** | Alles im Tool |
+| **Zeichner** | Firebase-Konto, nur bestätigte Adresse **@pe-fabrikation.ch**, selbst beantragt, **vom Admin freigegeben** | Nur eigene Objekte |
+| **Produktion** | wie Zeichner, Rolle «Produktion» | Alle Objekte lesen (Produktionsansicht), nichts ändern |
+| **Admin** | wie Zeichner, Rolle «Admin» (Haupt-Admin: a.slijepcevic@pe-fabrikation.ch) | Alles, Konten freigeben/sperren, Rollen, Objekte übergeben |
 | **Monteur** | Kein Konto. Einmaliger **Monteur-PIN** pro Gerät, geprüft vom Worker (Secret, nicht im Code), danach signierte Sitzung (365 Tage, PIN-Wechsel macht alle ungültig), 5 Fehlversuche = 15 Min. Sperre | Für das gescannte Element: «montiert» melden, Fotos hochladen/entfernen |
 | **Extern** (Kunde, Planer, Bauleitung) | Nur QR-Code | Für das gescannte Element: Angaben, Pläne und Fotos ansehen |
 | **Alle anderen** | – | Nichts |
 
-- **Firestore-Regeln** (`firestore.rules` im Repo): Lesen/Schreiben nur mit Rolle `buero` und nicht anonym. Rollen können nur über die Konsole gesetzt werden.
+- **Firestore-Regeln** (`firestore.rules` im Repo): nur bestätigte @pe-fabrikation.ch-Konten mit Freigabe (`benutzer/{uid}.status = aktiv`). Zeichner nur Dokumente mit `besitzer` = eigene ID. Einen Antrag kann jede Person nur für sich selbst und nur als «wartend» stellen; freigeben, Rollen ändern und sperren nur Admins.
 - **QR-Schlüssel:** zufällig (22 Zeichen, ca. 130 Bit), nicht aus Auftrags- oder Barcode-Nummern ableitbar. Der Worker liefert ausschliesslich das zugehörige Element, ohne interne Felder.
 - **Aufbewahrung:** Aufträge sind **56 Tage (8 Wochen)** ab Eröffnung/Import online (einstellbar, «Behalten» verlängert). Danach sperrt der Worker den QR-Code sofort; das Büro löscht Auftrag, Elemente, Pläne, Fotos und die Dropbox-Dateien automatisch.
 - **Schlüssel/Secrets** liegen nur als Cloudflare-Secrets: Dropbox-App-Key/-Secret/Refresh-Token, Firebase-Service-Konto, Monteur-PIN. Nicht im Code, nicht im Repo, nicht im Browser.
@@ -60,7 +62,7 @@ Baustelle (Handy, OHNE Anmeldung)
 | 2 | Zugriff schliessen | ✅ Regeln: nur Büro-Konten |
 | 3 | Repos privat | ⏸ Bewusst zurückgestellt (GitHub Pages im Gratis-Tarif braucht öffentliche Repos). Im Code stehen keine Geheimnisse. Option: GitHub Pro (USD 4/Mt.) |
 | 3 | Anonyme Anmeldung aus | ✅ Deaktiviert (geprüft: «ADMIN_ONLY_OPERATION») |
-| 4 | Echte Anmeldung, keine offene Registrierung | ✅ |
+| 4 | Echte Anmeldung, keine offene Registrierung | ✅ Selbst beantragen nur mit bestätigter Firmen-Adresse, Zugang erst nach Freigabe durch Admin |
 | 5 | Rollen serverseitig | ✅ Firestore-Regeln + Worker |
 | 6 | Klartext-Codes aus dem Code | ✅ Foto-Code entfernt, PIN nur als Secret |
 | 7 | API-Key einschränken | ✅ Websites + Firebase-Dienste |
