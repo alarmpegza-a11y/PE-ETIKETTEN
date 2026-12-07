@@ -1,11 +1,12 @@
 {
+  "id": "./",
   "name": "PE Element-Etiketten",
   "short_name": "PE Etiketten",
   "description": "PE Fabrikation AG – Element-Etiketten, Pläne und Montage",
   "lang": "de-CH",
   "start_url": "./",
   "scope": "./",
-  "display": "browser",
+  "display": "minimal-ui",
   "background_color": "#FFFFFF",
   "theme_color": "#24528F",
   "icons": [
