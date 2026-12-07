@@ -628,20 +628,73 @@ function uplMalen(){
 }
 // Prüf-Fortschritt (z. B. «Pläne werden geprüft 12 von 120»); null blendet aus
 function pruefFortschritt(text,i,n){ UPL.pruef=text?{text,i,n}:null; uplMalen(); }
-const UPL_MAX=4; let uplAktiv=0; const uplWarte=[];
+// Dropbox verträgt nur wenige gleichzeitige Schreibvorgänge im selben Ordner («zu beschäftigt»), darum 2 parallel
+const UPL_MAX=2; let uplAktiv=0; const uplWarte=[];
 function uplSlot(){ return new Promise(r=>{ if(uplAktiv<UPL_MAX){ uplAktiv++; r(); } else uplWarte.push(r); }); }
 function uplFrei(){ const n=uplWarte.shift(); if(n) n(); else uplAktiv--; }
 // Dropbox: Die ID ist "dbx:" + Pfad und steht sofort fest, die Datei geht im Hintergrund über den Worker
-function putFileDropbox(path,name,type,buf){
+// Hochladen mit automatischer Wiederholung: Dropbox meldet bei vielen Dateien auf einmal gelegentlich «zu beschäftigt»
+// (429/5xx) oder die Verbindung bricht kurz ab. Dann nach 2, 5, 10, 20, 40 s nochmals. Meldet ein späterer Versuch
+// «Datei existiert schon» (409), war ein früherer Versuch erfolgreich, nur die Antwort ging verloren.
+async function hochladenMitWiederholung(path,buf,type,onF){
+  const warte=[2000,5000,10000,20000,40000];
+  for(let v=0;;v++){
+    try{
+      const r=await apiHochladen('/api/datei?pfad='+encodeURIComponent(path),new Blob([buf],{type}),{'Content-Type':type},onF);
+      if(r.size!==buf.byteLength) throw new ApiFehler(0,'unvollstaendig','Upload unvollständig');
+      return r;
+    }catch(err){
+      if(v>0&&err.status===409) return {size:buf.byteLength};
+      const nochmal=!err.status||[408,425,429,500,502,503,504].includes(err.status);
+      if(!nochmal||v>=warte.length) throw err;
+      console.warn('Upload wird wiederholt',path,err.status,err.message);
+      await new Promise(r=>setTimeout(r,warte[v]*(0.75+Math.random()/2)));
+    }
+  }
+}
+const UPLOAD_LAEUFT=new Set();
+// Datei an einen festen Dropbox-Pfad senden (mit Fortschrittsleiste, höchstens UPL_MAX gleichzeitig)
+function dbxSenden(path,buf,type){
   const id='dbx:'+path; const gr=buf.byteLength;
-  DB.put({id,name,type,data:buf}).catch(()=>{});
+  UPLOAD_LAEUFT.add(id);
   UPL.n++; UPL.total+=gr; UPL.teile.set(id,0); uplZeigen();
-  const done=uplSlot().then(()=>apiHochladen('/api/datei?pfad='+encodeURIComponent(path),new Blob([buf],{type}),{'Content-Type':type},l=>{ UPL.teile.set(id,Math.min(l,gr)); uplZeigen(); })
-    .then(r=>{ uplFrei(); if(r.size!==gr) throw new Error('Upload unvollständig'); },e=>{ uplFrei(); throw e; }));
+  const done=uplSlot().then(()=>hochladenMitWiederholung(path,buf,type,l=>{ UPL.teile.set(id,Math.min(l,gr)); uplZeigen(); })
+    .then(()=>{ uplFrei(); },e=>{ uplFrei(); throw e; }));
   done.then(()=>{ UPL.fertig++; UPL.teile.set(id,gr); uplZeigen(); },()=>{ UPL.fehler++; UPL.teile.set(id,gr); uplZeigen(); });
-  fire(done);
+  done.finally(()=>UPLOAD_LAEUFT.delete(id)).catch(()=>{});
   offeneUploads++; const fertig=()=>{ offeneUploads--; }; done.then(fertig,fertig);
+  return done;
+}
+function putFileDropbox(path,name,type,buf){
+  const id='dbx:'+path;
+  DB.put({id,name,type,data:buf}).catch(()=>{});
+  const done=dbxSenden(path,buf,type);
+  fire(done);
   return {id,done};
+}
+/* Pläne, deren Upload früher abgebrochen ist (Seite zu, Netz weg), beim nächsten Öffnen automatisch fertig hochladen.
+   Die Datei liegt im lokalen Speicher des PCs, auf dem hochgeladen wurde. Ist sie dort nicht, wird geprüft,
+   ob sie trotzdem schon in Dropbox angekommen ist (dann nur noch als fertig markieren). */
+let fortsetzenGeprueft=false;
+async function uploadsFortsetzen(){
+  if(fortsetzenGeprueft||!DROPBOX||!istBuero()||!navigator.onLine) return;
+  if(!['plaene'].every(k=>meta[k]&&!meta[k].fromCache)) return;
+  fortsetzenGeprueft=true;
+  const offen=new Map();
+  for(const p of S.plaene) if(p.fertig===false&&istDbx(p.fileId)&&!UPLOAD_LAEUFT.has(p.fileId)&&Date.now()-(Number(p.created)||0)>2*60000){ if(!offen.has(p.fileId)) offen.set(p.fileId,[]); offen.get(p.fileId).push(p); }
+  if(!offen.size) return;
+  let ok=0, fehlt=0;
+  for(const [fid,ps] of offen){
+    const fertig=()=>{ ps.forEach(p=>{ if(plan(p.id)) patch('plaene',p.id,{fertig:true}); }); ok++; };
+    try{
+      const d=await DB.get(fid).catch(()=>null);
+      if(d&&d.data){ await dbxSenden(fid.slice(4),d.data,d.type||'application/pdf'); fertig(); continue; }
+      await apiLaden('/api/datei?pfad='+encodeURIComponent(fid.slice(4))); fertig();
+    }catch(err){ console.warn('Upload nicht fortsetzbar',fid,err); fehlt++; }
+  }
+  renderAll();
+  if(ok) toast(`${ok} unterbrochene${ok>1?'':'r'} Upload${ok>1?'s':''} automatisch abgeschlossen`);
+  if(fehlt) toast(`${fehlt} Plan${fehlt>1?'e':''} noch nicht vollständig hochgeladen (gelb). Bitte auf dem PC öffnen, auf dem hochgeladen wurde, oder neu hochladen.`);
 }
 function putFileFirestore(name,type,buf){
   const id=uid(); const u=new Uint8Array(buf); const n=Math.max(1,Math.ceil(u.length/TEIL)); const ps=[];
@@ -881,6 +934,7 @@ function starteListener(neu=false){
       pruefeAufbewahrung();
       if(name==='elemente') zugaengePflegen();
       autoMigration();
+      if(name==='plaene') uploadsFortsetzen();
     },syncFehler));
   }
   abmelden.push(onSnapshot(ref('settings','app'),{includeMetadataChanges:true},snap=>{
@@ -896,6 +950,7 @@ function alleListenerStopp(){
   scanStopp();
   if(lisZugaenge){ try{ lisZugaenge(); }catch(e){} lisZugaenge=null; zugaengeStand=null; }
   if(lisKonto){ try{ lisKonto(); }catch(e){} lisKonto=null; }
+  fortsetzenGeprueft=false;
   for(const k in bereit) bereit[k]=false; for(const k in meta) delete meta[k];
   Object.assign(S,{objekte:[],plaene:[],elemente:[],benutzer:[],filterBesitzer:'*',aktivObjekt:null,aktivOrdner:'*',aktivElement:null,scanElement:null,gestartet:false}); S.auswahl.clear();
   aufbewahrungGeprueft=false;

@@ -55,6 +55,7 @@ DB.set('benutzer/zei1', { email: 'zeichner@pe-fabrikation.ch', name: 'Zora Zeich
 DB.set('benutzer/zei2', { email: 'zwei@pe-fabrikation.ch', name: 'Zeno Zwei', status: 'aktiv', rolle: 'zeichner', created: Date.now() });
 DB.set('benutzer/prod1', { email: 'produktion@pe-fabrikation.ch', name: 'Produktion', status: 'aktiv', rolle: 'produktion', created: Date.now() });
 const DBX = new Map();
+let wackelZaehler = 0;
 const sse = new Set();
 const melde = p => { for (const r of sse) r.write(`data: ${JSON.stringify({ path: p })}\n\n`); };
 
@@ -186,6 +187,8 @@ http.createServer(async (req, res) => {
     if (p === '/dbx/2/files/upload') {
       const arg = JSON.parse(req.headers['dropbox-api-arg'].replace(/\\u([0-9a-f]{4})/g, (_, x) => String.fromCharCode(parseInt(x, 16))));
       const b = await body(req); await new Promise(r => setTimeout(r, 300));
+      // WACKELIG=1: jeder dritte Upload wird abgelehnt wie bei Dropbox «too_many_write_operations»
+      if (process.env.WACKELIG === '1' && ++wackelZaehler % 3 === 0) return send(res, 429, { error_summary: 'too_many_write_operations/' });
       DBX.set(arg.path.toLowerCase(), b);
       return send(res, 200, { path_display: arg.path, rev: 'rev' + Date.now().toString(36), size: b.length });
     }
