@@ -323,6 +323,9 @@ dialog::backdrop{background:rgba(18,30,45,.45)}
 .st-wartend{color:#B9770E;font-weight:700}.st-aktiv{color:var(--gruen);font-weight:700}.st-gesperrt{color:#C0392B;font-weight:700}
 .lg-karte .lg-info{background:var(--beton);border-radius:8px;padding:10px 12px;margin:10px 0;font-size:14px}
 .lg-zwei{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.neu-box{margin:12px 0 4px;padding-top:10px;border-top:1px dashed var(--linie)}
+.neu-box small{display:block;color:var(--stahl);font-size:12px;margin-top:6px;line-height:1.4}
+.et-zeichnung{font-size:calc(9.5pt * var(--s))}
 #upl{position:fixed;left:50%;top:calc(12px + env(safe-area-inset-top,0px));transform:translateX(-50%);width:min(520px,calc(100vw - 32px));background:#fff;border:1px solid var(--linie);border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.18);padding:10px 14px;z-index:60;font-size:14px;display:none}
 #upl.an{display:block}
 #upl b{display:block;margin-bottom:2px}
@@ -481,10 +484,14 @@ html:has(body.modus-scan),body.modus-scan{overflow-x:hidden;max-width:100%}
   <div id="intro"></div>
   <div class="app">
     <aside class="seite">
-      <div class="seite-kopf"><h2>Objekte</h2><span class="seite-akt"><label class="btn sm primary">Excel importieren<input type="file" accept=".xlsx,.xls,.csv" hidden data-excel></label><button class="btn sm" data-act="neuesObjekt">Neues Objekt</button></span></div>
+      <div class="seite-kopf"><h2>Objekte</h2><span class="seite-akt"><label class="btn sm primary">Excel importieren<input type="file" accept=".xlsx,.xls,.csv" hidden data-excel></label></span></div>
       <input id="objSuche" class="obj-suche" type="search" placeholder="Objekt, Auftrag, Betriebsauftrag suchen …" aria-label="Objekte suchen" autocomplete="off">
       <div id="besitzerFilter"></div>
       <nav id="objektListe" aria-label="Objekte"></nav>
+      <div class="neu-box">
+        <button class="btn" data-act="neuesObjekt">+ Neues Objekt anlegen</button>
+        <small>Nur für einen Auftrag, der noch nicht im Tool ist. Die Angaben (Kunde, Auftragsnr., Lieferdatum) füllt danach der Excel-Import aus. Für eine Nachlieferung im bestehenden Auftrag: «Excel importieren».</small>
+      </div>
     </aside>
     <main id="objektBereich"><p class="leer">Verbindung zur Datenbank wird aufgebaut</p></main>
     <aside class="vorschau" aria-label="Etiketten-Vorschau"><div id="vorschau" class="vorschau-inner"></div></aside>
@@ -1126,6 +1133,7 @@ function labelHTML(e){
         <div class="et-lief">Lieferdatum: <b>${fmt(lief(e))}</b></div>
         <div class="et-elem">${h(elText(e))}</div>
         ${e.gewerk?`<div class="et-gewerk">${h(e.gewerk)}</div>`:''}
+        ${e.zeichnung?`<div class="et-gewerk et-zeichnung">${h(e.zeichnung)}</div>`:''}
       </div>
       <div class="et-bar">${barcodeSvg(e.barcode)}${e.barcode?`<div class="et-bar-nr">${h(e.barcode)}</div>`:''}</div>
       <div class="et-qr">${qr?`<img src="${qr}" alt="QR-Code ${h(e.pos)}">`:'<div class="qr-fehlt">QR offline</div>'}<span>Pläne und Fotos</span></div>
@@ -1445,6 +1453,7 @@ function elementForm(e,o){
     ${feld('pos','Position / Nasszelle',e.pos,{ph:'z. B. C5.105.001'})}
     ${feld('bezeichnung','Bezeichnung',e.bezeichnung,{required:true,ph:'z. B. Typ 6.4.3, Bad Typ B6.G (WC)'})}
     ${feld('gewerk','Element / Gewerk',e.gewerk,{ph:'z. B. Element Typ1.1 RH Vorwand WC'})}
+    ${feld('zeichnung','Zeichnung (Kompakteinheit / Abfluss)',e.zeichnung,{voll:true,ph:'z. B. 41.03 Dusche Attika, Kompakteinheit KE-2'})}
     ${feld('geschoss','Geschoss / Raum',e.geschoss,{ph:'z. B. 5. OG'})}
     ${feld('lieferdatum','Lieferdatum (leer = wie Objekt)',e.lieferdatum,{type:'date'})}
     ${feld('barcode','Betriebsauftrag (Barcode)',e.barcode,{ph:'leer = wird automatisch vergeben'})}
@@ -1601,8 +1610,11 @@ async function holzSeite(page){
     const s=i.str.replace(/\s+/g,''); if(!/^\d{1,3}\.\d$/.test(s)) continue;
     const a=i.transform; const h=Math.hypot(a[2],a[3]); if(h<9.5||h>12.5) continue;
     const rot=Math.round(Math.atan2(a[1],a[0])*180/Math.PI); const x=a[4],y=a[5],w=i.width;
+    // Masse an Trennwänden stehen auf der Gegenseite oft auf dem Kopf (180°): auch zählen
     if(rot===0) H.push({v:parseFloat(s),cx:x+w/2,cy:y+h/2});
-    else if(Math.abs(rot)===90) V.push({v:parseFloat(s),cx:rot===90?x-h/2:x+h/2,cy:rot===90?y+w/2:y-w/2});
+    else if(Math.abs(rot)===180) H.push({v:parseFloat(s),cx:x-w/2,cy:y-h/2});
+    else if(rot===90) V.push({v:parseFloat(s),cx:x-h/2,cy:y+w/2});
+    else if(rot===-90) V.push({v:parseFloat(s),cx:x+h/2,cy:y-w/2});
   }
   // Benötigter Massstab (pt pro cm), damit beide Texte im selben Rechteck liegen: je kleiner, desto sicherer
   const kand=[]; H.forEach((a,i)=>V.forEach((b,j)=>kand.push({i,j,s:Math.max(2*Math.abs(a.cx-b.cx)/a.v,2*Math.abs(a.cy-b.cy)/b.v)}))); kand.sort((a,b)=>a.s-b.s);
@@ -1980,7 +1992,18 @@ async function importExcel(file){
     const key=festesObjekt?festesObjekt.id:z.auftragNr;
     if(!auftraege.has(key)){
       let o;
-      if(festesObjekt) o=festesObjekt;
+      if(festesObjekt){
+        o=festesObjekt;
+        // Angaben aus Enventa nachtragen, wo sie im Objekt noch leer sind (bestehende Werte bleiben)
+        const leer={};
+        const kunde=String(w(z.r,'firma 1')||z.b.kunde||'').trim();
+        const name=ohneNr(w(z.r,'projektname')||z.b.projekt);
+        if(!o.auftragNr&&z.auftragNr&&z.auftragNr!=='ohne Auftrag') leer.auftragNr=z.auftragNr;
+        if(!o.kunde&&kunde) leer.kunde=kunde;
+        if(!o.lieferdatum&&z.lief) leer.lieferdatum=z.lief;
+        if((!o.name||/^Auftrag /.test(o.name))&&name) leer.name=name;
+        if(Object.keys(leer).length){ Object.assign(o,leer); patch('objekte',o.id,leer); }
+      }
       else{
         const x={id:objektIdFuer(z.auftragNr),auftragNr:z.auftragNr,
           name:ohneNr(w(z.r,'projektname')||z.b.projekt)||'Auftrag '+z.auftragNr,
