@@ -1489,7 +1489,7 @@ async function fingerabdruck(buf){
 async function planHochladen(file,art,objektId,buf){
   const id=uid(); const hash=await fingerabdruck(buf);
   // Produktionspläne nur wiederverwenden, wenn sie schon auf die Holzliste geprüft wurden
-  const gleich=hash&&S.plaene.find(x=>x.hash===hash&&x.objektId===objektId&&x.fileId&&x.fertig!==false&&(art!=='produktion'||x.holzGeprueft));
+  const gleich=hash&&S.plaene.find(x=>x.hash===hash&&x.objektId===objektId&&x.fileId&&x.fertig!==false&&(art!=='produktion'||(x.holzGeprueft&&x.holzVersion===HOLZ_VERSION)));
   if(gleich){
     savePlan({id,objektId,art,name:file.name,fileId:gleich.fileId,hash,url:'',size:gleich.size||file.size,created:Date.now(),fertig:true,...(gleich.holz?{holz:gleich.holz}:{}),...(gleich.holzGeprueft?{holzGeprueft:true}:{})});
     return {planId:id,done:Promise.resolve()};
@@ -1622,9 +1622,12 @@ function pdfLib(){
 }
 const HOLZ_MARKE='PE-Holzliste';
 // Version der Zählregeln: Pläne mit einer älteren Version werden für die Holzliste neu gezählt
-const HOLZ_VERSION=2;
+const HOLZ_VERSION=3;
 async function holzSeite(page){
   const t=await page.getTextContent(); const H=[],V=[]; const gesehen=new Set();
+  // Der Ausschnitt «Kompakteinheit … Vorderansicht» ist nur eine Vergrösserung: dort wird kein Holz gezählt
+  const kt=t.items.find(i=>/Kompakteinheit/i.test(i.str));
+  const imKompakt=(x,y)=>!!kt&&x>kt.transform[4]-120&&x<kt.transform[4]+900&&y<kt.transform[5]+60&&y>kt.transform[5]-360;
   // Bereits eingetragene Holzliste (Streifen rechts bzw. Gesamtseite) nicht nochmals zählen
   const marke=t.items.find(i=>/^Holzliste( gesamt)?/.test(i.str)); const grenze=marke?marke.transform[4]-4*Math.hypot(marke.transform[2],marke.transform[3]):Infinity;
   for(const i of t.items){
@@ -1634,6 +1637,7 @@ async function holzSeite(page){
     const rot=Math.round(Math.atan2(a[1],a[0])*180/Math.PI); const x=a[4],y=a[5],w=i.width;
     // Dieselbe Beschriftung steht im PDF oft zweimal an exakt derselben Stelle (Text wird doppelt gezeichnet):
     // nur einmal zählen, sonst wird ein Holz doppelt gezählt
+    if(imKompakt(x,y)) continue;
     const doppelt=s+'@'+x.toFixed(1)+','+y.toFixed(1);
     if(gesehen.has(doppelt)) continue; gesehen.add(doppelt);
     // Masse an Trennwänden stehen auf der Gegenseite oft auf dem Kopf (180°): auch zählen
@@ -1776,6 +1780,11 @@ async function holzlisteAuftrag(){
   platz(30); page.drawLine({start:{x:50,y:y+10},end:{x:545,y:y+10},thickness:1}); y-=6;
   page.drawText(`Total ${total} Stk. · ${gruppen.length} verschiedene Masse`,{x:50,y,size:12,font:fb}); y-=30;
   // Herkunft: welche Produktionspläne
+  // Nachweis: welches Element welche Plan-Datei verwendet (zum Prüfen)
+  platz(40); page.drawText('Zuordnung Element → Produktionsplan:',{x:50,y,size:10,font:fb}); y-=14;
+  for(const e of els){ const p=plan(e.produktionPlanId); if(!holzElement(e)) continue; platz(13);
+    page.drawText(`${String(e.barcode||e.pos).slice(0,14)}`,{x:50,y,size:8,font:f}); page.drawText(p?String(p.name).slice(0,70):'(kein Plan)',{x:130,y,size:8,font:f,color:p?GRAU:ROT}); page.drawText(p&&p.fileId?String(p.fileId).slice(-10):'',{x:460,y,size:7,font:f,color:GRAU}); y-=11; }
+  y-=8;
   platz(40); page.drawText(`Aus ${quellen.length} Produktionsplan${quellen.length>1?'en':''} (jede Datei einmal gezählt):`,{x:50,y,size:10,font:fb}); y-=16;
   for(const {p,k} of quellen){ platz(16); page.drawText(`${k.stueck} Stk.`,{x:50,y,size:9,font:f}); page.drawText(String(p.name).slice(0,95),{x:110,y,size:9,font:f,color:GRAU}); y-=13; }
   const offen=quellen.flatMap(({p,k})=>(k.offenListe||[]).map(x=>`${String(p.name).slice(0,40)} S. ${x.s}: ${cm(x.v)} cm`));
