@@ -1224,7 +1224,10 @@ const fmtDatum=ts=>new Date(ts).toLocaleDateString('de-CH',{day:'2-digit',month:
 let aufbewahrungGeprueft=false;
 // Einmalig für bereits importierte Daten: Spalte «Bezeichnung» aus Enventa (z. B. «Element Typ1.1 RH Vorwand WC»)
 // wird nicht gebraucht, die Nummer hinter dem Projektnamen ebenfalls nicht
+// «&#220;» und ähnliche Zeichen aus Enventa in echte Zeichen umwandeln («WÜB»)
+const entitaeten=t=>String(t??'').replace(/&#(\d+);/g,(_,n)=>String.fromCharCode(+n)).replace(/&#x([0-9a-f]+);/gi,(_,n)=>String.fromCharCode(parseInt(n,16))).replace(/&amp;/g,'&');
 function enventaBereinigen(){
+  for(const e of S.elemente) if(/&#|&amp;/.test(`${e.bezeichnung||''}${e.postext||''}`)) patch('elemente',e.id,{bezeichnung:entitaeten(e.bezeichnung),postext:entitaeten(e.postext)});
   for(const e of S.elemente) if(e.artikel&&e.gewerk) patch('elemente',e.id,{gewerk:''});
   for(const o of S.objekte){ const n=ohneNr(o.name); if(n&&n!==o.name&&S.elemente.some(e=>e.objektId===o.id&&e.artikel)) patch('objekte',o.id,{name:n}); }
 }
@@ -1544,6 +1547,9 @@ function planTreffer(roh,els,inhalt){
   const wert=e=>{
     let s=0;
     if(e.barcode&&zahlen.has(String(e.barcode))) s+=100;
+    // WHG-Nummer (z. B. «WHG 08.0313.05») im Dateinamen und im Element: gleiche Wohnung = gleicher Plan
+    const wRoh=/whg\s*([\d.]{5,})/i.exec(String(roh)), wEl=/whg\s*([\d.]{5,})/i.exec(`${e.bezeichnung||''} ${e.postext||''}`);
+    if(wRoh&&wEl&&norm(wRoh[1])===norm(wEl[1])) s+=90;
     const bez=norm(e.bezeichnung), voll=norm(elText(e)), post=norm(e.postext);
     if(!inhalt&&fn&&(fn===bez||fn===voll||fn===post)) s+=80;
     else if([bez,voll,post].some(x=>x.length>=10&&fn.includes(x))) s+=60;
@@ -1985,7 +1991,7 @@ async function importExcel(file){
   for(const r of rows.slice(kopf+1)){
     const ba=String(w(r,'betriebsauftrag')).trim();
     if(!/^\d{4,}$/.test(ba)) continue;
-    const b=parseBeschreibung(w(r,'beschreibung'));
+    const b=parseBeschreibung(entitaeten(w(r,'beschreibung')));
     const t=teilePostext(b.postext);
     zeilen.push({ba,b,t,r,auftragNr:String(w(r,'dokument')||b['kunden-auftrag']||'').trim()||'ohne Auftrag',lief:excelDatum(w(r,'lieferdatum'))});
   }
