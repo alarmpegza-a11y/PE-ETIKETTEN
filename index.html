@@ -1486,7 +1486,7 @@ async function planHochladen(file,art,objektId,buf){
   let holz=null;
   if(art==='produktion'){ holz=await holzlisteEintragen(buf); if(holz){ buf=holz.buf; toast(`Holzliste eingetragen: ${holz.stuecke} Hölzer${holz.offen?`, ${holz.offen} Mass${holz.offen>1?'e':''} bitte prüfen`:''} (${file.name})`); } }
   const r=putFile(`plaene/${objektId}/${id}.pdf`,file.name,'application/pdf',buf);
-  const p={id,objektId,art,name:file.name,fileId:r.id,hash,url:'',size:buf.byteLength,created:Date.now(),fertig:false,...(holz?{holz:holz.kurz}:{}),...(art==='produktion'?{holzGeprueft:true}:{})};
+  const p={id,objektId,art,name:file.name,fileId:r.id,hash,url:'',size:buf.byteLength,created:Date.now(),fertig:false,...(holz?{holz:holz.kurz,holzVersion:HOLZ_VERSION}:{}),...(art==='produktion'?{holzGeprueft:true}:{})};
   savePlan(p); r.done.then(()=>patch('plaene',p.id,{fertig:true}),()=>{});
   return {planId:p.id,done:r.done};
 }
@@ -1606,6 +1606,8 @@ function pdfLib(){
   return pdfLibLaden;
 }
 const HOLZ_MARKE='PE-Holzliste';
+// Version der Zählregeln: Pläne mit einer älteren Version werden für die Holzliste neu gezählt
+const HOLZ_VERSION=2;
 async function holzSeite(page){
   const t=await page.getTextContent(); const H=[],V=[]; const gesehen=new Set();
   // Bereits eingetragene Holzliste (Streifen rechts bzw. Gesamtseite) nicht nochmals zählen
@@ -1704,10 +1706,10 @@ async function holzlisteEintragen(buf){
 
 /* Holzliste für den ganzen Auftrag: alle Produktionspläne des Objekts (jede Datei einmal), als PDF zum Drucken */
 async function holzVonPlan(p){
-  if(p.holz&&Array.isArray(p.holz.liste)) return p.holz;
+  if(p.holz&&p.holzVersion===HOLZ_VERSION&&Array.isArray(p.holz.liste)) return p.holz;
   const f=await getFile(p.fileId); if(!f||!f.data) throw new Error('Datei nicht ladbar');
   const kurz=holzKurz(await holzLesen(f.data));
-  if(istBuero()) patch('plaene',p.id,{holz:kurz,holzGeprueft:true});
+  if(istBuero()) patch('plaene',p.id,{holz:kurz,holzVersion:HOLZ_VERSION,holzGeprueft:true});
   return kurz;
 }
 async function holzlisteAuftrag(){
