@@ -1723,12 +1723,12 @@ async function holzlisteAuftrag(){
   const ordAkt=(o.ordner||[]).find(x=>x.id===S.aktivOrdner);
   const els=ordAkt?elementeImBlick(o):elementeVon(o.id);
   const plaene=[]; const dateien=new Set(); const hinweise=[];
+  const holzElement=e=>/\bNZ\b|Bad\.?\s*Typ/i.test(`${e.bezeichnung||''} ${e.postext||''}`);
   const gleich=new Map();
-  for(const e of els){ const p=plan(e.produktionPlanId); if(!p){ hinweise.push(`Element ${e.barcode||e.pos}: kein Produktionsplan zugewiesen`); continue; } if(p.fileId) gleich.set(p.fileId,[...(gleich.get(p.fileId)||[]),e.barcode||e.pos]); }
-  for(const [fid,ids] of gleich) if(ids.length>1) hinweise.push(`${ids.length} Elemente (${ids.join(', ')}) zeigen auf dieselbe Datei. Jedes Element braucht seine eigene PDF-Datei`);
+  for(const e of els){ const p=plan(e.produktionPlanId); if(!p){ if(holzElement(e)) hinweise.push(`Element ${e.barcode||e.pos}: kein Produktionsplan zugewiesen`); continue; } }
   for(const e of els){ const p=plan(e.produktionPlanId); if(!p||!p.fileId||dateien.has(p.fileId)) continue; dateien.add(p.fileId); plaene.push(p); }
   // Warnung: nicht alle Pläne da oder noch am Hochladen. Die Liste bleibt exportierbar, wenn man bewusst bestätigt.
-  const fehlt=els.map(e=>{ const p=plan(e.produktionPlanId); if(!p) return `${e.barcode||e.pos}: kein Produktionsplan`; if(p.fertig===false) return `${e.barcode||e.pos}: Plan wird noch hochgeladen`; if(!p.fileId) return `${e.barcode||e.pos}: Plan ohne Datei`; return null; }).filter(Boolean);
+  const fehlt=els.filter(holzElement).map(e=>{ const p=plan(e.produktionPlanId); if(!p) return `${e.barcode||e.pos}: kein Produktionsplan`; if(p.fertig===false) return `${e.barcode||e.pos}: Plan wird noch hochgeladen`; if(!p.fileId) return `${e.barcode||e.pos}: Plan ohne Datei`; return null; }).filter(Boolean);
   if(fehlt.length){
     const ok=await dialog('Holzliste unvollständig',`<p><b>${fehlt.length} Element${fehlt.length>1?'e haben':' hat'} noch keinen vollständigen Produktionsplan.</b> Die Holzliste wäre unvollständig:</p>
       <ul>${fehlt.map(t=>`<li>${h(t)}</li>`).join('')}</ul>
@@ -1849,6 +1849,9 @@ async function massenUpload(files,art){
   if(!els.length){ toast('Dieses Objekt hat noch keine Elemente. Zuerst die Excel importieren.'); return; }
   pruefFortschritt('Pläne werden geprüft',0,pdfs.length);
   const bz=badtypZuordnung(pdfs,els);
+  // Produktions- und Montagepläne gehören je einem Element (z. B. einem Geschoss). Die Badtyp-Gruppierung
+  // würde sie alle Elemente mit gleichem Badtyp zuordnen: dort nur über Betriebsauftragsnr. / Name zuordnen.
+  if(art!=='detail'){ bz.codeEls.clear(); bz.ohnePlan.length=0; bz.k.forEach(x=>{ x.code=''; x.ziel=undefined; x.alt=undefined; x.unnoetig=undefined; }); }
   const vs=[];
   try{ for(const x of bz.k){
     pruefFortschritt('Pläne werden geprüft',x.i+1,pdfs.length);
@@ -2422,41 +2425,46 @@ window.addEventListener('beforeprint',()=>{ if($('#print-area').innerHTML){ tite
 // Druckdialog: alle oder einzelne Etiketten wählen, pro Etikett Medium und Anzahl. Die Anzahl gilt je Medium
 async function druckDialog(els){
   if(!els.length){ toast('Keine Etiketten ausgewählt'); return; }
-  const zeilen=els.map(e=>`<tr>
+  const zeilen=els.map(e=>{ const n=anz(e); const m=e.medium||'';
+    return `<tr>
     <td><input type="checkbox" name="p_${e.id}" checked aria-label="drucken"></td>
     <td>${h(e.pos||'')} ${h(elText(e))}<small class="leer">${h(e.barcode||'')}</small></td>
-    <td><select name="m_${e.id}" data-druck-m aria-label="Medium">${['','Frischwasser','Abwasser'].map(v=>`<option value="${v}" ${(e.medium||'')===v?'selected':''}>${v||'–'}</option>`).join('')}</select></td>
-    <td><input type="number" name="n_${e.id}" value="${anz(e)}" min="0" max="99" data-druck-n aria-label="Anzahl" style="width:70px"></td>
-  </tr>`).join('');
+    <td><input type="number" name="n_${e.id}" value="${m?0:n}" min="0" max="99" data-druck-n aria-label="Normal" style="width:64px"></td>
+    <td><input type="number" name="f_${e.id}" value="${m==='Frischwasser'?n:0}" min="0" max="99" data-druck-f aria-label="Frischwasser" style="width:64px"></td>
+    <td><input type="number" name="a_${e.id}" value="${m==='Abwasser'?n:0}" min="0" max="99" data-druck-a aria-label="Abwasser" style="width:64px"></td>
+  </tr>`; }).join('');
   const r=await dialog('Etiketten drucken',`
     <div class="druck-kopf">
-      <label>Für die markierten: <select id="bulkM"><option value="">– nicht ändern</option><option value="Frischwasser">Frischwasser</option><option value="Abwasser">Abwasser</option><option value="-">Medium entfernen</option></select></label>
-      <label>Anzahl <input id="bulkN" type="number" min="0" max="99" value="1" style="width:70px"></label>
+      <span>Für die markierten:</span>
+      <label>Normal <input id="bulkN" type="number" min="0" max="99" value="1" style="width:64px"></label>
+      <label>Frischwasser <input id="bulkF" type="number" min="0" max="99" value="0" style="width:64px"></label>
+      <label>Abwasser <input id="bulkA" type="number" min="0" max="99" value="0" style="width:64px"></label>
       <button type="button" class="btn sm" data-druck-bulk>Anwenden</button>
     </div>
-    <table class="zu-tab"><thead><tr><th>✓</th><th>Etikett</th><th>Medium</th><th>Anzahl</th></tr></thead><tbody>${zeilen}</tbody></table>
+    <table class="zu-tab"><thead><tr><th>✓</th><th>Etikett</th><th>Normal</th><th>Frischwasser</th><th>Abwasser</th></tr></thead><tbody>${zeilen}</tbody></table>
     <p id="druckSumme" class="druck-summe"></p>`,{ok:'Drucken',breit:true});
   if(!r) return;
   const liste=[];
   for(const e of els){
     if(!r.data['p_'+e.id]) continue;
-    const n=parseInt(r.data['n_'+e.id],10); if(!(n>0)) continue;
-    const m=r.data['m_'+e.id]||'';
-    liste.push({...e,medium:m,_n:n});
-    if((e.medium||'')!==m) patch('elemente',e.id,{medium:m});
+    const nN=parseInt(r.data['n_'+e.id],10)||0, nF=parseInt(r.data['f_'+e.id],10)||0, nA=parseInt(r.data['a_'+e.id],10)||0;
+    if(nN>0) liste.push({...e,medium:'',_n:nN});
+    if(nF>0) liste.push({...e,medium:'Frischwasser',_n:nF});
+    if(nA>0) liste.push({...e,medium:'Abwasser',_n:nA});
   }
   if(!liste.length){ toast('Keine Etiketten mit Anzahl über 0 gewählt'); return; }
   drucken(liste);
 }
 function druckSummeAktualisieren(){
   const box=document.getElementById('druckSumme'); if(!box) return;
-  let f=0,a=0,o=0;
+  let n=0,f=0,a=0;
   for(const tr of document.querySelectorAll('#dlg tbody tr')){
     if(!tr.querySelector('input[type=checkbox]').checked) continue;
-    const n=parseInt(tr.querySelector('[data-druck-n]').value,10)||0; const m=tr.querySelector('[data-druck-m]').value;
-    if(m==='Frischwasser') f+=n; else if(m==='Abwasser') a+=n; else o+=n;
+    n+=parseInt(tr.querySelector('[data-druck-n]').value,10)||0;
+    f+=parseInt(tr.querySelector('[data-druck-f]').value,10)||0;
+    a+=parseInt(tr.querySelector('[data-druck-a]').value,10)||0;
   }
-  box.textContent=`Frischwasser: ${f} Etiketten · Abwasser: ${a} Etiketten · ohne Medium: ${o} Etiketten`;
+  box.textContent=`Normal: ${n} Etiketten · Frischwasser: ${f} · Abwasser: ${a}`;
 }
 async function drucken(els,einmal=false){
   if(!els.length){ toast('Keine Etiketten ausgewählt'); return; }
@@ -3306,11 +3314,10 @@ document.addEventListener('click',ev=>{
   const t=ev.target;
   if(t.closest&&t.closest('[data-druck-bulk]')){
     ev.preventDefault();
-    const m=document.getElementById('bulkM').value, n=document.getElementById('bulkN').value;
+    const vN=document.getElementById('bulkN').value, vF=document.getElementById('bulkF').value, vA=document.getElementById('bulkA').value;
     for(const tr of document.querySelectorAll('#dlg tbody tr')){
       if(!tr.querySelector('input[type=checkbox]').checked) continue;
-      if(m) tr.querySelector('[data-druck-m]').value=m==='-'?'':m;
-      if(n!=='') tr.querySelector('[data-druck-n]').value=n;
+      tr.querySelector('[data-druck-n]').value=vN; tr.querySelector('[data-druck-f]').value=vF; tr.querySelector('[data-druck-a]').value=vA;
     }
     druckSummeAktualisieren(); return;
   }
