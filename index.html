@@ -326,6 +326,7 @@ dialog::backdrop{background:rgba(18,30,45,.45)}
 .neu-box{margin:12px 0 4px;padding-top:10px;border-top:1px dashed var(--linie)}
 .neu-box small{display:block;color:var(--stahl);font-size:12px;margin-top:6px;line-height:1.4}
 .et-zeichnung{font-size:calc(9.5pt * var(--s))}
+.et-medium{font-weight:800;text-transform:uppercase;letter-spacing:.04em}
 #upl{position:fixed;left:50%;top:calc(12px + env(safe-area-inset-top,0px));transform:translateX(-50%);width:min(520px,calc(100vw - 32px));background:#fff;border:1px solid var(--linie);border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.18);padding:10px 14px;z-index:60;font-size:14px;display:none}
 #upl.an{display:block}
 #upl b{display:block;margin-bottom:2px}
@@ -1138,6 +1139,7 @@ function labelHTML(e){
         <div class="et-lief">Lieferdatum: <b>${fmt(lief(e))}</b></div>
         <div class="et-elem">${h(elText(e))}</div>
         ${e.gewerk?`<div class="et-gewerk">${h(e.gewerk)}</div>`:''}
+        ${e.medium?`<div class="et-gewerk et-medium">${h(e.medium)}</div>`:''}
         ${e.zeichnung?`<div class="et-gewerk et-zeichnung">${h(e.zeichnung)}</div>`:''}
       </div>
       <div class="et-bar">${barcodeSvg(e.barcode)}${e.barcode?`<div class="et-bar-nr">${h(e.barcode)}</div>`:''}</div>
@@ -1292,7 +1294,7 @@ function tabelle(els){
       return `<tr data-row="${e.id}" tabindex="0" class="${e.id===S.aktivElement?'aktiv':''}">
         <td class="c-chk"><input type="checkbox" data-chk="${e.id}" ${S.auswahl.has(e.id)?'checked':''} aria-label="${h(e.pos||e.barcode)} zum Drucken auswählen"></td>
         <td class="c-pos">${h(e.pos)}${e.fixpos?`<small>Pos. ${h(e.fixpos)}</small>`:''}</td>
-        <td>${h(e.bezeichnung)}${e.gewerk?`<small>${h(e.gewerk)}</small>`:''}</td>
+        <td>${h(e.bezeichnung)}${e.gewerk?`<small>${h(e.gewerk)}</small>`:''}${e.medium?`<small><b>${h(e.medium)}</b></small>`:''}</td>
         <td class="c-ba">${h(e.barcode)}</td>
         <td class="c-plaene">${planZelle(e,'montage')}${planZelle(e,'detail')}${planZelle(e,'produktion')}</td>
         <td><input class="anz" type="number" min="1" max="99" value="${anz(e)}" data-anz="${e.id}" aria-label="Anzahl Etiketten ${h(e.pos)}"></td>
@@ -1342,6 +1344,9 @@ function renderObjekt(){
         <div class="block-aktionen">
           <button class="btn" data-act="druckAuswahl" id="btnAuswahl" ${S.auswahl.size?'':'disabled'}>Auswahl drucken (${S.auswahl.size})</button>
           <button class="btn danger" data-act="loeschenAuswahl" id="btnLoeschen" ${S.auswahl.size?'':'disabled'}>Auswahl löschen (${S.auswahl.size})</button>
+          <select class="btn" data-medium id="selMedium" ${S.auswahl.size?'':'disabled'} aria-label="Auswahl als Medium markieren">
+            <option value="">Auswahl markieren als …</option><option value="Frischwasser">Frischwasser</option><option value="Abwasser">Abwasser</option><option value="-">Markierung entfernen</option>
+          </select>
           <select class="btn" data-verschieben id="selVerschieben" ${S.auswahl.size?'':'disabled'} aria-label="Auswahl in Lieferung verschieben">
             <option value="">Auswahl verschieben nach …</option>${(o.ordner||[]).map(x=>`<option value="${x.id}">${h(x.name)}</option>`).join('')}<option value="-">Ohne Lieferung</option><option value="__neu">Neue Lieferung …</option></select>
           ${nFotos?`<button class="btn" data-galerie="objekt:${o.id}">Alle Fotos (${nFotos})</button>`:''}
@@ -1458,6 +1463,7 @@ function elementForm(e,o){
     ${feld('pos','Position / Nasszelle',e.pos,{ph:'z. B. C5.105.001'})}
     ${feld('bezeichnung','Bezeichnung',e.bezeichnung,{required:true,ph:'z. B. Typ 6.4.3, Bad Typ B6.G (WC)'})}
     ${feld('gewerk','Element / Gewerk',e.gewerk,{ph:'z. B. Element Typ1.1 RH Vorwand WC'})}
+    <label class="feld"><span>Medium</span><select name="medium"><option value="">–</option><option value="Frischwasser" ${e.medium==='Frischwasser'?'selected':''}>Frischwasser</option><option value="Abwasser" ${e.medium==='Abwasser'?'selected':''}>Abwasser</option></select></label>
     ${feld('zeichnung','Zeichnung (Kompakteinheit / Abfluss)',e.zeichnung,{voll:true,ph:'z. B. 41.03 Dusche Attika, Kompakteinheit KE-2'})}
     ${feld('geschoss','Geschoss / Raum',e.geschoss,{ph:'z. B. 5. OG'})}
     ${feld('lieferdatum','Lieferdatum (leer = wie Objekt)',e.lieferdatum,{type:'date'})}
@@ -1716,7 +1722,10 @@ async function holzlisteAuftrag(){
   const o=obj(S.aktivObjekt); if(!o) return;
   const ordAkt=(o.ordner||[]).find(x=>x.id===S.aktivOrdner);
   const els=ordAkt?elementeImBlick(o):elementeVon(o.id);
-  const plaene=[]; const dateien=new Set();
+  const plaene=[]; const dateien=new Set(); const hinweise=[];
+  const gleich=new Map();
+  for(const e of els){ const p=plan(e.produktionPlanId); if(!p){ hinweise.push(`Element ${e.barcode||e.pos}: kein Produktionsplan zugewiesen`); continue; } if(p.fileId) gleich.set(p.fileId,[...(gleich.get(p.fileId)||[]),e.barcode||e.pos]); }
+  for(const [fid,ids] of gleich) if(ids.length>1) hinweise.push(`${ids.length} Elemente (${ids.join(', ')}) zeigen auf dieselbe Datei. Jedes Element braucht seine eigene PDF-Datei`);
   for(const e of els){ const p=plan(e.produktionPlanId); if(!p||!p.fileId||dateien.has(p.fileId)) continue; dateien.add(p.fileId); plaene.push(p); }
   if(!plaene.length){ await dialog('Holzliste',`<p>${ordAkt?`In der Lieferung «${h(ordAkt.name)}»`:'In diesem Auftrag'} ist noch kein Produktionsplan hochgeladen. Die Holzliste entsteht aus den Produktionsplänen.</p>`,{ok:'OK',info:true}); return; }
   const quellen=[]; const fehler=[];
@@ -1753,8 +1762,8 @@ async function holzlisteAuftrag(){
   platz(40); page.drawText(`Aus ${quellen.length} Produktionsplan${quellen.length>1?'en':''} (jede Datei einmal gezählt):`,{x:50,y,size:10,font:fb}); y-=16;
   for(const {p,k} of quellen){ platz(16); page.drawText(`${k.stueck} Stk.`,{x:50,y,size:9,font:f}); page.drawText(String(p.name).slice(0,95),{x:110,y,size:9,font:f,color:GRAU}); y-=13; }
   const offen=quellen.flatMap(({p,k})=>(k.offenListe||[]).map(x=>`${String(p.name).slice(0,40)} S. ${x.s}: ${cm(x.v)} cm`));
-  if(offen.length||fehler.length){ y-=10; platz(30); page.drawText('Bitte prüfen:',{x:50,y,size:10,font:fb,color:ROT}); y-=14;
-    for(const t of [...offen.map(t=>'Mass ohne Gegenstück, '+t),...fehler.map(n=>'Plan nicht lesbar: '+n)]){ platz(14); page.drawText(t.slice(0,110),{x:50,y,size:9,font:f,color:ROT}); y-=12; } }
+  if(offen.length||fehler.length||hinweise.length){ y-=10; platz(30); page.drawText('Bitte prüfen:',{x:50,y,size:10,font:fb,color:ROT}); y-=14;
+    for(const t of [...hinweise,...offen.map(t=>'Mass ohne Gegenstück, '+t),...fehler.map(n=>'Plan nicht lesbar: '+n)]){ platz(14); page.drawText(t.slice(0,110),{x:50,y,size:9,font:f,color:ROT}); y-=12; } }
   doc.getPages().forEach(pg=>pg.drawLine({start:{x:50,y:40},end:{x:545,y:40},thickness:.5,color:LINIE}));
   doc.setTitle('Holzliste '+titel); doc.setKeywords([HOLZ_MARKE]);
   const bytes=await doc.save();
@@ -3344,6 +3353,10 @@ document.addEventListener('change',async ev=>{
     t.form.querySelector('[data-liefwahl]').innerHTML=liefOptionen(o,'');
     const dl=t.form.querySelector('#hausVorschlaege'); if(dl) dl.innerHTML=[...new Set((o&&o.ordner||[]).map(x=>x.haus).filter(Boolean))].map(n=>`<option value="${h(n)}">`).join('');
     liefAnpassen(t.form);
+  }else if(t.matches('[data-medium]')){
+    const wert=t.value; t.value=''; if(!wert||!S.auswahl.size) return;
+    const ids=[...S.auswahl]; ids.forEach(id=>patch('elemente',id,{medium:wert==='-'?'':wert}));
+    renderAll(); toast(wert==='-'?`Markierung bei ${ids.length} Element${ids.length>1?'en':''} entfernt`:`${ids.length} Element${ids.length>1?'e':''} als ${wert} markiert`);
   }else if(t.matches('[data-verschieben]')){
     const o=obj(S.aktivObjekt); let ziel=t.value; t.value=''; if(!o||!ziel) return;
     if(ziel==='__neu'){
