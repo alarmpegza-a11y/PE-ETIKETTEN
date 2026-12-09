@@ -728,7 +728,12 @@ function getFile(id){
       try{
         const sp=String(id).split(':');
         const teil=sp[0]==='scan'?'&art='+sp[1]+(sp[4]?'&id='+encodeURIComponent(sp[4]):''):'&foto='+encodeURIComponent(id);
-        const r=await apiLaden('/api/scan/datei'+scanK()+teil,(n,t)=>meldeFortschritt(id,n,t,true),true);
+        // Handy: bei «Dropbox ausgelastet» oder kurzem Netzausfall automatisch nochmals versuchen, erst dann Fehler zeigen
+        let r=null;
+        for(let v=0;;v++){
+          try{ r=await apiLaden('/api/scan/datei'+scanK()+teil,(n,t)=>meldeFortschritt(id,n,t,true),true); break; }
+          catch(e){ const kurz=!e.status||e.status>=500||e.status===429; if(!kurz||v>=4) throw e; await new Promise(res=>setTimeout(res,[1500,3000,6000,10000][v]*(0.75+Math.random()/2))); }
+        }
         const f={id,name:id.split('/').pop(),type:r.type,data:r.data}; DB.put(f).catch(()=>{}); return f;
       }catch(err){ console.warn('Datei nicht ladbar',id,err); DATEI_FEHLER.set(id,{404:'fehlt',409:'uebertragung',410:'abgelaufen'}[err.status]||'netz'); return null; }
     }

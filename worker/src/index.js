@@ -574,13 +574,38 @@ async function dbxUploadStream(env, request, pfad, max, magic) {
   return d;
 }
 
+// Download aus Dropbox. Bei «zu beschäftigt» (429), Serverfehlern oder kurzem Netzausfall wird im Worker
+// selbst nochmals versucht (bis ca. 15 s insgesamt), damit das Handy nicht sofort eine Fehlermeldung bekommt.
 async function dbxDownload(env, pfad, versuch = 0) {
-  const r = await fetch(dbxContent(env) + '/2/files/download', {
-    method: 'POST', headers: { Authorization: 'Bearer ' + await dbxToken(env, versuch > 0), 'Dropbox-API-Arg': headerJson({ path: pfad }) }
-  });
-  if (r.status === 401 && versuch === 0) { MEM.dbx = null; return dbxDownload(env, pfad, 1); }
+  const warte = [800, 2000, 4000, 7000];
+  let letzter = null;
+  for (let v = 0; v <= warte.length; v++) {
+    try {
+      const r = await dbxDownloadEinmal(env, pfad, versuch);
+      return r;
+    } catch (err) {
+      letzter = err;
+      const wiederholbar = err instanceof HttpError && err.status === 503 || err && err.wiederholbar;
+      if (!wiederholbar || v === warte.length) break;
+      await new Promise(res => setTimeout(res, warte[v] * (0.75 + Math.random() / 2)));
+    }
+  }
+  throw letzter;
+}
+async function dbxDownloadEinmal(env, pfad, versuch) {
+  let r;
+  try {
+    r = await fetch(dbxContent(env) + '/2/files/download', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + await dbxToken(env, versuch > 0), 'Dropbox-API-Arg': headerJson({ path: pfad }) }
+    });
+  } catch (e) {
+    const err = new HttpError(503, 'dropbox-netz', 'Dropbox gerade nicht erreichbar, bitte erneut versuchen'); err.wiederholbar = true; throw err;
+  }
+  if (r.status === 401 && versuch === 0) { MEM.dbx = null; return dbxDownloadEinmal(env, pfad, 1); }
   if (r.status === 409) { const t = await r.text(); if (/not_found/.test(t)) throw new HttpError(404, 'datei-fehlt-in-dropbox', 'Datei fehlt in Dropbox'); console.error('Dropbox download 409', t); throw new HttpError(502, 'dropbox-fehler'); }
-  if (r.status === 429) throw new HttpError(503, 'dropbox-ausgelastet', 'Dropbox ausgelastet, bitte erneut versuchen');
+  if (r.status === 429 || r.status >= 500) {
+    const err = new HttpError(503, 'dropbox-ausgelastet', 'Dropbox ausgelastet, bitte erneut versuchen'); err.wiederholbar = true; throw err;
+  }
   if (!r.ok) { console.error('Dropbox download', r.status, await r.text()); throw new HttpError(502, 'dropbox-fehler'); }
   return r;
 }
