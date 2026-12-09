@@ -326,7 +326,7 @@ dialog::backdrop{background:rgba(18,30,45,.45)}
 .neu-box{margin:12px 0 4px;padding-top:10px;border-top:1px dashed var(--linie)}
 .neu-box small{display:block;color:var(--stahl);font-size:12px;margin-top:6px;line-height:1.4}
 .et-zeichnung{font-size:calc(9.5pt * var(--s))}
-.et-medium{font-weight:800;text-transform:uppercase;letter-spacing:.04em}
+.et-medium{font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:#C0392B}
 #upl{position:fixed;left:50%;top:calc(12px + env(safe-area-inset-top,0px));transform:translateX(-50%);width:min(520px,calc(100vw - 32px));background:#fff;border:1px solid var(--linie);border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.18);padding:10px 14px;z-index:60;font-size:14px;display:none}
 #upl.an{display:block}
 #upl b{display:block;margin-bottom:2px}
@@ -835,7 +835,7 @@ const elementeVon=oid=>S.elemente.filter(e=>e.objektId===oid).sort(byPos);
 const imOrdner=(e,ord)=>ord==='*'||(ord==='-'?!e.ordnerId:e.ordnerId===ord);
 const elementeImBlick=o=>elementeVon(o.id).filter(e=>imOrdner(e,S.aktivOrdner));
 // Element-Zeile wie auf der Etikette: die Bezeichnung aus Enventa, die Nasszelle davor nur wenn sie fehlt
-const elText=e=>{ const b=String(e.bezeichnung||'').trim(); return e.pos&&!norm(b).includes(norm(e.pos))?`${e.pos} ${b}`.trim():(b||e.pos||e.barcode||''); };
+const elText=e=>{ const b=entitaeten(e.bezeichnung||'').trim(); return e.pos&&!norm(b).includes(norm(e.pos))?`${e.pos} ${b}`.trim():(b||e.pos||e.barcode||''); };
 const ersteObjektId=()=>{ const f=[...S.objekte].sort((a,b)=>(a.created||0)-(b.created||0))[0]; return f?f.id:null; };
 const lief=e=>{ const o=obj(e.objektId)||{}; return e.lieferdatum||o.lieferdatum||''; };
 function upsert(arr,x){ const i=arr.findIndex(y=>y.id===x.id); if(i<0) arr.push(x); else arr[i]=x; }
@@ -1225,7 +1225,10 @@ let aufbewahrungGeprueft=false;
 // Einmalig für bereits importierte Daten: Spalte «Bezeichnung» aus Enventa (z. B. «Element Typ1.1 RH Vorwand WC»)
 // wird nicht gebraucht, die Nummer hinter dem Projektnamen ebenfalls nicht
 // «&#220;» und ähnliche Zeichen aus Enventa in echte Zeichen umwandeln («WÜB»)
-const entitaeten=t=>String(t??'').replace(/&#(\d+);/g,(_,n)=>String.fromCharCode(+n)).replace(/&#x([0-9a-f]+);/gi,(_,n)=>String.fromCharCode(parseInt(n,16))).replace(/&amp;/g,'&');
+const entitaeten=t=>{ let x=String(t??'').replace(/&#(\d+);/g,(_,n)=>String.fromCharCode(+n)).replace(/&#x([0-9a-f]+);/gi,(_,n)=>String.fromCharCode(parseInt(n,16))).replace(/&amp;/g,'&');
+  // Falsch gelesene UTF-8-Zeichen (z. B. «WÃ¼B» statt «WÜB») richtig zusammensetzen
+  if(/[ÂÃ][-¿]/.test(x)){ try{ x=decodeURIComponent(escape(x)); }catch(e){} }
+  return x; };
 function enventaBereinigen(){
   for(const e of S.elemente) if(/&#|&amp;/.test(`${e.bezeichnung||''}${e.postext||''}`)) patch('elemente',e.id,{bezeichnung:entitaeten(e.bezeichnung),postext:entitaeten(e.postext)});
   for(const e of S.elemente) if(e.artikel&&e.gewerk) patch('elemente',e.id,{gewerk:''});
