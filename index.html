@@ -1727,6 +1727,14 @@ async function holzlisteAuftrag(){
   for(const e of els){ const p=plan(e.produktionPlanId); if(!p){ hinweise.push(`Element ${e.barcode||e.pos}: kein Produktionsplan zugewiesen`); continue; } if(p.fileId) gleich.set(p.fileId,[...(gleich.get(p.fileId)||[]),e.barcode||e.pos]); }
   for(const [fid,ids] of gleich) if(ids.length>1) hinweise.push(`${ids.length} Elemente (${ids.join(', ')}) zeigen auf dieselbe Datei. Jedes Element braucht seine eigene PDF-Datei`);
   for(const e of els){ const p=plan(e.produktionPlanId); if(!p||!p.fileId||dateien.has(p.fileId)) continue; dateien.add(p.fileId); plaene.push(p); }
+  // Warnung: nicht alle Pläne da oder noch am Hochladen. Die Liste bleibt exportierbar, wenn man bewusst bestätigt.
+  const fehlt=els.map(e=>{ const p=plan(e.produktionPlanId); if(!p) return `${e.barcode||e.pos}: kein Produktionsplan`; if(p.fertig===false) return `${e.barcode||e.pos}: Plan wird noch hochgeladen`; if(!p.fileId) return `${e.barcode||e.pos}: Plan ohne Datei`; return null; }).filter(Boolean);
+  if(fehlt.length){
+    const ok=await dialog('Holzliste unvollständig',`<p><b>${fehlt.length} Element${fehlt.length>1?'e haben':' hat'} noch keinen vollständigen Produktionsplan.</b> Die Holzliste wäre unvollständig:</p>
+      <ul>${fehlt.map(t=>`<li>${h(t)}</li>`).join('')}</ul>
+      <p class="leer">Empfehlung: zuerst alle Pläne hochladen, dann die Liste exportieren.</p>`,{ok:'Trotzdem ohne diese Pläne exportieren',breit:false});
+    if(!ok) return;
+  }
   if(!plaene.length){ await dialog('Holzliste',`<p>${ordAkt?`In der Lieferung «${h(ordAkt.name)}»`:'In diesem Auftrag'} ist noch kein Produktionsplan hochgeladen. Die Holzliste entsteht aus den Produktionsplänen.</p>`,{ok:'OK',info:true}); return; }
   const quellen=[]; const fehler=[];
   try{
@@ -2206,8 +2214,8 @@ const ACT={
     if(e.status==='montiert') e.montiert={am:Date.now(),von:'Büro'};
     saveElem(e); S.aktivElement=e.id; renderAll(); toast('Element angelegt');
   },
-  druckEins(){ const e=elem(S.aktivElement); if(e) drucken([e]); },
-  druckAlle(){ const o=obj(S.aktivObjekt); if(o) drucken(elementeImBlick(o)); },
+  druckEins(){ const e=elem(S.aktivElement); if(e) druckDialog([e]); },
+  druckAlle(){ const o=obj(S.aktivObjekt); if(o) druckDialog(elementeImBlick(o)); },
   // Montage speichern: Fotos in Ordnern pro Element + Montageliste (CSV für Excel), für das Objekt oder den offenen Unterordner
   async montageSichern(){
     const o=obj(S.aktivObjekt); if(!o) return;
@@ -2270,7 +2278,7 @@ const ACT={
     els.forEach(elementLoeschen); if(!elem(S.aktivElement)) S.aktivElement=null;
     renderAll(); toast(`${els.length} Element${els.length>1?'e':''} gelöscht`);
   },
-  druckAuswahl(){ const o=obj(S.aktivObjekt); if(o) drucken(elementeVon(o.id).filter(e=>S.auswahl.has(e.id))); },
+  druckAuswahl(){ const o=obj(S.aktivObjekt); if(o) druckDialog(elementeVon(o.id).filter(e=>S.auswahl.has(e.id))); },
   linkKopieren(){
     const e=elem(S.aktivElement); if(!e) return; const l=linkFor(e);
     if(navigator.clipboard&&window.isSecureContext) navigator.clipboard.writeText(l).then(()=>toast('Link kopiert'),()=>window.prompt('Link kopieren:',l));
@@ -2411,19 +2419,58 @@ async function druckHinweis(){
 }
 let titelVorDruck=null;
 window.addEventListener('beforeprint',()=>{ if($('#print-area').innerHTML){ titelVorDruck=document.title; document.title=' '; } });
+// Druckdialog: alle oder einzelne Etiketten wählen, pro Etikett Medium und Anzahl. Die Anzahl gilt je Medium
+async function druckDialog(els){
+  if(!els.length){ toast('Keine Etiketten ausgewählt'); return; }
+  const zeilen=els.map(e=>`<tr>
+    <td><input type="checkbox" name="p_${e.id}" checked aria-label="drucken"></td>
+    <td>${h(e.pos||'')} ${h(elText(e))}<small class="leer">${h(e.barcode||'')}</small></td>
+    <td><select name="m_${e.id}" data-druck-m aria-label="Medium">${['','Frischwasser','Abwasser'].map(v=>`<option value="${v}" ${(e.medium||'')===v?'selected':''}>${v||'–'}</option>`).join('')}</select></td>
+    <td><input type="number" name="n_${e.id}" value="${anz(e)}" min="0" max="99" data-druck-n aria-label="Anzahl" style="width:70px"></td>
+  </tr>`).join('');
+  const r=await dialog('Etiketten drucken',`
+    <div class="druck-kopf">
+      <label>Für die markierten: <select id="bulkM"><option value="">– nicht ändern</option><option value="Frischwasser">Frischwasser</option><option value="Abwasser">Abwasser</option><option value="-">Medium entfernen</option></select></label>
+      <label>Anzahl <input id="bulkN" type="number" min="0" max="99" value="1" style="width:70px"></label>
+      <button type="button" class="btn sm" data-druck-bulk>Anwenden</button>
+    </div>
+    <table class="zu-tab"><thead><tr><th>✓</th><th>Etikett</th><th>Medium</th><th>Anzahl</th></tr></thead><tbody>${zeilen}</tbody></table>
+    <p id="druckSumme" class="druck-summe"></p>`,{ok:'Drucken',breit:true});
+  if(!r) return;
+  const liste=[];
+  for(const e of els){
+    if(!r.data['p_'+e.id]) continue;
+    const n=parseInt(r.data['n_'+e.id],10); if(!(n>0)) continue;
+    const m=r.data['m_'+e.id]||'';
+    liste.push({...e,medium:m,_n:n});
+    if((e.medium||'')!==m) patch('elemente',e.id,{medium:m});
+  }
+  if(!liste.length){ toast('Keine Etiketten mit Anzahl über 0 gewählt'); return; }
+  drucken(liste);
+}
+function druckSummeAktualisieren(){
+  const box=document.getElementById('druckSumme'); if(!box) return;
+  let f=0,a=0,o=0;
+  for(const tr of document.querySelectorAll('#dlg tbody tr')){
+    if(!tr.querySelector('input[type=checkbox]').checked) continue;
+    const n=parseInt(tr.querySelector('[data-druck-n]').value,10)||0; const m=tr.querySelector('[data-druck-m]').value;
+    if(m==='Frischwasser') f+=n; else if(m==='Abwasser') a+=n; else o+=n;
+  }
+  box.textContent=`Frischwasser: ${f} Etiketten · Abwasser: ${a} Etiketten · ohne Medium: ${o} Etiketten`;
+}
 async function drucken(els,einmal=false){
   if(!els.length){ toast('Keine Etiketten ausgewählt'); return; }
   if(!await druckHinweis()) return;
   if(!zugaengeStand){ starteZugaenge(); toast('Etiketten-Schlüssel werden noch geladen. Bitte in ein paar Sekunden nochmals drucken.'); return; }
   await Promise.all(els.filter(e=>!e.zugang).map(zugangSichern));
   if(els.some(e=>!(elem(e.id)||e).zugang)){ toast('Etiketten-Schlüssel fehlen noch (Element noch nicht gespeichert). Bitte in ein paar Sekunden nochmals drucken.'); return; }
-  els=els.map(e=>elem(e.id)||e);
+  els=els.map(e=>({...(elem(e.id)||e),medium:e.medium,_n:e._n}));
   // Schlüssel beim Worker registrieren, bevor gedruckt wird
   try{ await Promise.all(els.map(e=>{ const z=zugaengeStand.get(e.zugang); return z&&z.id===e.id&&!z.g?null:setDoc(ref('zugaenge',e.zugang),{elementId:e.id,t:Date.now(),besitzer:e.besitzer||meineUid(),geloescht:0}); })); }
   catch(err){ toast('Etiketten-Schlüssel konnten nicht gespeichert werden ('+(err.code||err.message)+'). Bitte nochmals drucken.'); return; }
   qrCache.clear();
   // Jede Etikette so oft wie bei «Anzahl» eingestellt (Testdruck: einmal)
-  const a=$('#print-area'); a.innerHTML=els.map(e=>{ const l=labelHTML(e); return einmal?l:l.repeat(anz(e)); }).join('');
+  const a=$('#print-area'); a.innerHTML=els.map(e=>{ const l=labelHTML(e); return einmal?l:l.repeat(e._n!=null?e._n:anz(e)); }).join('');
   const imgs=$$('img',a);
   Promise.all(imgs.map(i=>i.complete?1:new Promise(r=>{ i.onload=i.onerror=r; }))).then(()=>setTimeout(()=>window.print(),60));
 }
@@ -3257,6 +3304,16 @@ async function migration(auto=false){
 /* ---------- Ereignisse ---------- */
 document.addEventListener('click',ev=>{
   const t=ev.target;
+  if(t.closest&&t.closest('[data-druck-bulk]')){
+    ev.preventDefault();
+    const m=document.getElementById('bulkM').value, n=document.getElementById('bulkN').value;
+    for(const tr of document.querySelectorAll('#dlg tbody tr')){
+      if(!tr.querySelector('input[type=checkbox]').checked) continue;
+      if(m) tr.querySelector('[data-druck-m]').value=m==='-'?'':m;
+      if(n!=='') tr.querySelector('[data-druck-n]').value=n;
+    }
+    druckSummeAktualisieren(); return;
+  }
   const ma=t.closest('[data-ma]'); if(ma){ ev.preventDefault(); maAktion(ma.dataset.ma); return; }
   const fk=t.closest('[data-foto-knopf]');
   if(fk&&!fotoFrei()){ ev.preventDefault(); codeAbfragen(fk.dataset.fotoKnopf); return; }
@@ -3330,6 +3387,7 @@ document.addEventListener('input',ev=>{
 });
 document.addEventListener('change',async ev=>{
   const t=ev.target;
+  if(t.closest&&t.closest('#dlg tbody')){ druckSummeAktualisieren(); return; }
   if(t.matches('[data-upload]')){
     const files=[...t.files]; t.value=''; massenUpload(files,t.dataset.upload);
   }else if(t.matches('[data-ma-rolle]')){
