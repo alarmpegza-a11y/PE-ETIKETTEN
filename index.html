@@ -1607,7 +1607,7 @@ function pdfLib(){
 }
 const HOLZ_MARKE='PE-Holzliste';
 async function holzSeite(page){
-  const t=await page.getTextContent(); const H=[],V=[];
+  const t=await page.getTextContent(); const H=[],V=[]; const gesehen=new Set();
   // Bereits eingetragene Holzliste (Streifen rechts bzw. Gesamtseite) nicht nochmals zählen
   const marke=t.items.find(i=>/^Holzliste( gesamt)?/.test(i.str)); const grenze=marke?marke.transform[4]-4*Math.hypot(marke.transform[2],marke.transform[3]):Infinity;
   for(const i of t.items){
@@ -1615,6 +1615,10 @@ async function holzSeite(page){
     const s=i.str.replace(/\s+/g,''); if(!/^\d{1,3}\.\d$/.test(s)) continue;
     const a=i.transform; const h=Math.hypot(a[2],a[3]); if(h<9.5||h>12.5) continue;
     const rot=Math.round(Math.atan2(a[1],a[0])*180/Math.PI); const x=a[4],y=a[5],w=i.width;
+    // Dieselbe Beschriftung steht im PDF oft zweimal an exakt derselben Stelle (Text wird doppelt gezeichnet):
+    // nur einmal zählen, sonst wird ein Holz doppelt gezählt
+    const doppelt=s+'@'+x.toFixed(1)+','+y.toFixed(1);
+    if(gesehen.has(doppelt)) continue; gesehen.add(doppelt);
     // Masse an Trennwänden stehen auf der Gegenseite oft auf dem Kopf (180°): auch zählen
     if(rot===0) H.push({v:parseFloat(s),cx:x+w/2,cy:y+h/2});
     else if(Math.abs(rot)===180) H.push({v:parseFloat(s),cx:x-w/2,cy:y-h/2});
