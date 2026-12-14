@@ -2463,17 +2463,17 @@ async function druckDialog(els){
     <table class="zu-tab"><thead><tr><th>✓</th><th>Etikett</th><th>Normal</th><th>Frischwasser</th><th>Abwasser</th></tr></thead><tbody>${zeilen}</tbody></table>
     <p id="druckSumme" class="druck-summe"></p>`,{ok:'Drucken',breit:true});
   if(!r) return;
-  // Reihenfolge: zuerst alle Basis-Etiketten (Nasszelle 0.1, 0.2 …), danach je Element Frischwasser und Abwasser
+  // Reihenfolge: zuerst alle Basis-Etiketten, dann alle Abwasser-, danach alle Frischwasser-Etiketten
   const sortiert=[...els].sort((x,y)=>String(x.pos||'').localeCompare(String(y.pos||''),'de',{numeric:true})||String(x.barcode||'').localeCompare(String(y.barcode||''),'de',{numeric:true}));
-  const basis=[], zusatz=[];
+  const basis=[], abw=[], fri=[];
   for(const e of sortiert){
     if(!r.data['p_'+e.id]) continue;
     const nN=parseInt(r.data['n_'+e.id],10)||0, nF=parseInt(r.data['f_'+e.id],10)||0, nA=parseInt(r.data['a_'+e.id],10)||0;
     if(nN>0) basis.push({...e,medium:'',_n:nN});
-    if(nF>0) zusatz.push({...e,medium:'Frischwasser',_n:nF});
-    if(nA>0) zusatz.push({...e,medium:'Abwasser',_n:nA});
+    if(nF>0) fri.push({...e,medium:'Frischwasser',_n:nF});
+    if(nA>0) abw.push({...e,medium:'Abwasser',_n:nA});
   }
-  const liste=[...basis, ...zusatz];
+  const liste=[...basis, ...abw, ...fri];
   if(!liste.length){ toast('Keine Etiketten mit Anzahl über 0 gewählt'); return; }
   drucken(liste);
 }
