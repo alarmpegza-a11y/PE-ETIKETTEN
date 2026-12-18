@@ -3416,6 +3416,7 @@ document.addEventListener('input',ev=>{
 });
 document.addEventListener('change',async ev=>{
   const t=ev.target;
+  if(t.matches&&t.matches('[data-ma-rolle]')){ maRolle(t.dataset.maRolle,t.value); return; }
   if(t.closest&&t.closest('#dlg tbody')){ druckSummeAktualisieren(); return; }
   if(t.matches('[data-upload]')){
     const files=[...t.files]; t.value=''; massenUpload(files,t.dataset.upload);
