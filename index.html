@@ -1792,13 +1792,6 @@ async function holzlisteAuftrag(){
   platz(30); page.drawLine({start:{x:50,y:y+10},end:{x:545,y:y+10},thickness:1}); y-=6;
   page.drawText(`Total ${total} Stk. · ${gruppen.length} verschiedene Masse`,{x:50,y,size:12,font:fb}); y-=30;
   // Herkunft: welche Produktionspläne
-  // Nachweis: welches Element welche Plan-Datei verwendet (zum Prüfen)
-  platz(40); page.drawText('Zuordnung Element - Produktionsplan:',{x:50,y,size:10,font:fb}); y-=14;
-  for(const e of els){ const p=plan(e.produktionPlanId); if(!holzElement(e)) continue; platz(13);
-    page.drawText(`${String(e.barcode||e.pos).slice(0,14)}`,{x:50,y,size:8,font:f}); page.drawText(p?String(p.name).slice(0,70):'(kein Plan)',{x:130,y,size:8,font:f,color:p?GRAU:ROT}); page.drawText(p&&p.fileId?String(p.fileId).slice(-10):'',{x:460,y,size:7,font:f,color:GRAU}); y-=11; }
-  y-=8;
-  platz(40); page.drawText(`Aus ${quellen.length} Produktionsplan${quellen.length>1?'en':''} (jede Datei einmal gezählt):`,{x:50,y,size:10,font:fb}); y-=16;
-  for(const {p,k} of quellen){ platz(16); page.drawText(`${k.stueck} Stk.`,{x:50,y,size:9,font:f}); page.drawText(String(p.name).slice(0,95),{x:110,y,size:9,font:f,color:GRAU}); y-=13; }
   const offen=quellen.flatMap(({p,k})=>(k.offenListe||[]).map(x=>`${String(p.name).slice(0,40)} S. ${x.s}: ${cm(x.v)} cm`));
   if(offen.length||fehler.length||hinweise.length){ y-=10; platz(30); page.drawText('Bitte prüfen:',{x:50,y,size:10,font:fb,color:ROT}); y-=14;
     for(const t of [...hinweise,...offen.map(t=>'Mass ohne Gegenstück, '+t),...fehler.map(n=>'Plan nicht lesbar: '+n)]){ platz(14); page.drawText(t.slice(0,110),{x:50,y,size:9,font:f,color:ROT}); y-=12; } }
